@@ -1,0 +1,38 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { api, brl, num, pct, post } from "../api";
+
+export default function Projection() {
+  const def = useQuery({ queryKey: ["projection-default"], queryFn: () => api<any>("/projection/default") });
+  const [f, setF] = useState<any>(null);
+  useEffect(() => { if (def.data && !f) setF({ ...def.data.input }); }, [def.data, f]);
+  const res = useQuery({ queryKey: ["projection", f], enabled: !!f, queryFn: () => post<any>("/projection", f) });
+  if (!f) return <p>Carregando…</p>;
+  const r = res.data?.result;
+  const set = (k: string, v: number) => setF({ ...f, [k]: v });
+  const setStep = (i: number, v: number) => setF({ ...f, steps: f.steps.map((s: any, j: number) => (j === i ? { ...s, monthly: v } : s)) });
+  const chart = r ? r.years.map((y: number, i: number) => ({ ano: y, ...Object.fromEntries(r.scenarios.map((s: any, j: number) => [`r${j}`, s.path[i]])) })) : [];
+  return (
+    <>
+      <h2>Projeção 2046</h2>
+      <p className="sub">Valores de hoje (acima da inflação). O líquido desconta 10% sobre o PGBL e 15% sobre o ganho nominal do resto. Retorno real constante é uma simplificação: o mercado oscila.</p>
+      <div className="row">
+        <label className="f">Patrimônio inicial<input type="number" value={f.initial} onChange={(e) => set("initial", +e.target.value)} /></label>
+        {f.steps.map((s: any, i: number) => <label className="f" key={s.start}>Aporte desde {s.start}<input type="number" value={s.monthly} onChange={(e) => setStep(i, +e.target.value)} /></label>)}
+        <label className="f">PGBL por mês<input type="number" value={f.pgbl_monthly} onChange={(e) => set("pgbl_monthly", +e.target.value)} /></label>
+        <label className="f">Restituição anual reinvestida<input type="number" value={f.restitution} onChange={(e) => set("restitution", +e.target.value)} /></label>
+        <label className="f">Gasto mensal<input type="number" value={f.monthly_expense} onChange={(e) => set("monthly_expense", +e.target.value)} /></label>
+        <label className="f">Idade hoje<input type="number" value={f.age_now} onChange={(e) => set("age_now", +e.target.value)} /></label>
+        <label className="f">Idade do INSS<input type="number" value={f.inss_age} onChange={(e) => set("inss_age", +e.target.value)} /></label>
+      </div>
+      {r && (<>
+        <div className="chartbox" style={{ height: 320 }}><ResponsiveContainer><LineChart data={chart}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="ano" /><YAxis tickFormatter={(v) => `${(v / 1e6).toFixed(1)} mi`} /><Tooltip formatter={(v) => brl(Number(v))} /><Legend />
+          {r.scenarios.map((s: any, i: number) => <Line key={s.real_rate} dataKey={`r${i}`} name={`${pct(s.real_rate, 0)} real`} isAnimationActive={false} stroke={["#9ca3af", "#8b5cf6", "#15803d"][i % 3]} dot={false} strokeWidth={2} />)}</LineChart></ResponsiveContainer></div>
+        <table><thead><tr><th>Retorno real</th><th>Bruto em {r.years.at(-1)}</th><th>Líquido de IR</th><th>Renda líquida/mês a 4% a.a.</th><th>Retirada necessária p/ gasto</th><th>Saldo aos {f.inss_age} (sem INSS antes)</th></tr></thead>
+          <tbody>{r.scenarios.map((s: any) => <tr key={s.real_rate}><td>{pct(s.real_rate, 0)}</td><td>{brl(s.final_gross)}</td><td><b>{brl(s.final_net)}</b></td><td className={s.income["0.040"].net >= f.monthly_expense ? "positivo" : "negativo"}>{brl(s.income["0.040"].net)}</td><td>{s.withdrawal_rate_needed ? `${num(s.withdrawal_rate_needed * 100, 1)}% a.a.` : "—"}</td><td>{brl(s.balance_at_inss)}</td></tr>)}</tbody></table>
+        <p className="muted">Aos {r.retirement_age} anos faltam {r.scenarios[0].gap_months / 12} anos até a idade do INSS; o saldo acima já desconta saques de {brl(f.monthly_expense)}/mês nesse intervalo.</p>
+      </>)}
+    </>
+  );
+}

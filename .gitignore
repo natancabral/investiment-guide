@@ -1,0 +1,20 @@
+.env
+.DS_Store
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+analyzer/data/
+# Java
+news-collector/target/
+# Node
+node_modules/
+dashboard/dist/
+# logs
+logs/
+*.log
+analyzer/eval/*.tmp
+# Electron
+desktop/release/

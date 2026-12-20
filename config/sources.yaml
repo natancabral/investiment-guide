@@ -1,0 +1,178 @@
+# Fontes de notícias e vídeos. Lido pelo news-collector (Java) e pelo analyzer.
+# feed_ignores_robots: só o feed_url (nunca as páginas) deixa de consultar o robots.txt.
+# kind: rss | youtube | html (página sem feed: lida pelo browser agent) | official (JSON oficial)
+# Feeds conferidos em 18/12/2026 (HTTP 200 com itens), salvo onde indicado.
+
+# Domínios e nomes bloqueados: nunca coletados, mesmo se aparecerem em um feed agregador.
+blocklist:
+  domains:
+    - xpi.com.br
+    - xpinc.com
+    - conteudos.xpi.com.br
+    - infomoney.com.br      # grupo XP
+    - rico.com.vc           # grupo XP
+    - clear.com.br          # grupo XP
+    - xpeducacao.com.br
+    - grupoprimo.com.br
+    - oprimorico.com.br
+    - thiagonigro.com
+  names:
+    - Primo Rico
+    - Thiago Nigro
+    - Grupo Primo
+    - XP Investimentos
+    - InfoMoney
+
+sources:
+  # ---------- Investidores preferidos ----------
+  - slug: investidor-sardinha
+    name: Investidor Sardinha (Raul Sena)
+    kind: youtube
+    url: https://www.youtube.com/@investidorsardinha
+    feed_url: https://www.youtube.com/feeds/videos.xml?channel_id=UCM3vJxmuJJkk1r0yzFI9eZg
+    feed_ignores_robots: true   # YouTube bloqueia o feed no robots.txt, mas o oferece a leitores de RSS
+    category: investidor
+    preferred: true
+  - slug: auvp-youtube
+    name: AUVP
+    kind: youtube
+    url: https://www.youtube.com/@auvp
+    feed_url: https://www.youtube.com/feeds/videos.xml?channel_id=UC9qhA0PKX1e84nEFm9mQMGQ
+    feed_ignores_robots: true   # YouTube bloqueia o feed no robots.txt, mas o oferece a leitores de RSS
+    category: investidor
+    preferred: true
+  - slug: auvp-capital
+    name: AUVP Capital
+    kind: youtube
+    url: https://www.youtube.com/@auvpcapital
+    feed_url: https://www.youtube.com/feeds/videos.xml?channel_id=UCtXWjt7GelTcrlaHVey00WQ
+    feed_ignores_robots: true   # YouTube bloqueia o feed no robots.txt, mas o oferece a leitores de RSS
+    category: investidor
+    preferred: true
+  - slug: auvp-site
+    name: AUVP (site)
+    kind: html                # sem RSS: lido pelo browser agent (browser-use)
+    url: https://www.auvp.com.br/
+    category: investidor
+    preferred: true
+  - slug: gemeos-investem
+    name: Gêmeos Investem
+    kind: youtube
+    url: https://www.youtube.com/@gemeosinvestem
+    feed_url: https://www.youtube.com/feeds/videos.xml?channel_id=UC-hA65Fjv5X8h-J92zc_L8Q
+    feed_ignores_robots: true   # YouTube bloqueia o feed no robots.txt, mas o oferece a leitores de RSS
+    category: investidor
+    preferred: true
+
+  # ---------- Outros investidores ----------
+  - slug: clube-do-valor-yt
+    name: Clube do Valor (Ramiro Gomes Ferreira)
+    kind: youtube
+    url: https://www.youtube.com/@ClubedoValor
+    feed_url: https://www.youtube.com/feeds/videos.xml?channel_id=UCnBNoed6NaPlpL8blj1yy8Q
+    feed_ignores_robots: true   # YouTube bloqueia o feed no robots.txt, mas o oferece a leitores de RSS
+    category: investidor
+  - slug: clube-do-valor
+    name: Clube do Valor (blog)
+    kind: rss
+    url: https://www.clubedovalor.com.br/
+    feed_url: https://www.clubedovalor.com.br/feed/
+    category: investidor
+  - slug: bastter
+    name: Bastter
+    kind: youtube
+    url: https://www.youtube.com/@bastter
+    feed_url: https://www.youtube.com/feeds/videos.xml?channel_id=UCsra3f6ogpXhIZbSUe2OoaA
+    feed_ignores_robots: true   # YouTube bloqueia o feed no robots.txt, mas o oferece a leitores de RSS
+    category: investidor
+  - slug: suno
+    name: Suno Notícias
+    kind: rss
+    url: https://www.suno.com.br/noticias/
+    feed_url: https://www.suno.com.br/noticias/feed/
+    category: portal
+
+  # ---------- Portais ----------
+  - slug: valor-investe
+    name: Valor Investe
+    kind: rss
+    url: https://valorinveste.globo.com/
+    feed_url: https://valorinveste.globo.com/rss/valorinveste/
+    category: portal
+  - slug: money-times
+    name: Money Times
+    kind: rss
+    url: https://www.moneytimes.com.br/
+    feed_url: https://www.moneytimes.com.br/feed/
+    category: portal
+  - slug: brazil-journal
+    name: Brazil Journal
+    kind: rss
+    url: https://braziljournal.com/
+    feed_url: https://braziljournal.com/feed/
+    category: portal
+  - slug: e-investidor
+    name: E-Investidor (Estadão)
+    kind: rss
+    url: https://einvestidor.estadao.com.br/
+    feed_url: https://einvestidor.estadao.com.br/feed/
+    category: portal
+  - slug: exame-invest
+    name: Exame Invest
+    kind: rss
+    url: https://exame.com/invest/
+    feed_url: https://exame.com/invest/feed/
+    category: portal
+  - slug: investnews
+    name: InvestNews
+    kind: rss
+    url: https://investnews.com.br/
+    feed_url: https://investnews.com.br/feed/
+    category: portal
+  - slug: seu-dinheiro
+    name: Seu Dinheiro
+    kind: rss
+    url: https://www.seudinheiro.com/
+    feed_url: https://www.seudinheiro.com/feed/
+    category: portal
+  - slug: bora-investir
+    name: Bora Investir (B3)
+    kind: rss
+    url: https://borainvestir.b3.com.br/
+    feed_url: https://borainvestir.b3.com.br/feed/
+    category: portal
+  - slug: agencia-brasil
+    name: Agência Brasil — Economia
+    kind: rss
+    url: https://agenciabrasil.ebc.com.br/economia
+    feed_url: https://agenciabrasil.ebc.com.br/rss/economia/feed.xml
+    category: portal
+
+  # ---------- Oficiais ----------
+  - slug: bcb-copom
+    name: Banco Central — Comunicados do Copom
+    kind: official
+    url: https://www.bcb.gov.br/publicacoes/comunicadoscopom
+    feed_url: https://www.bcb.gov.br/api/servico/sitebcb/copom/comunicados?quantidade=10
+    category: oficial
+
+  # ---------- Cripto ----------
+  - slug: livecoins
+    name: Livecoins
+    kind: rss
+    url: https://livecoins.com.br/
+    feed_url: https://livecoins.com.br/feed/
+    category: cripto
+  - slug: cointelegraph-br
+    name: Cointelegraph Brasil
+    kind: rss
+    url: https://cointelegraph.com.br/
+    feed_url: https://cointelegraph.com.br/rss
+    category: cripto
+  - slug: coindesk
+    name: CoinDesk
+    kind: rss
+    url: https://www.coindesk.com/
+    feed_url: https://www.coindesk.com/arc/outboundfeeds/rss/
+    category: cripto
+    enabled: true            # respondeu 429 no teste: o coletor aplica backoff

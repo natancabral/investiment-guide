@@ -1,0 +1,600 @@
+"""API HTTP consumida pelo dashboard React. Roda o agendador junto (lifespan)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import threading
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+from time import monotonic
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
+
+from analyzer import DISCLAIMER, db
+from analyzer.config import (
+    PROVIDERS,
+    SECRET_KEYS,
+    analysis_interval_minutes,
+    app_config,
+    collect_interval_minutes,
+    env,
+    llm_model,
+    llm_priority,
+    llm_provider_name,
+    save_secrets,
+    secret,
+    stored_secrets,
+)
+from analyzer.crypto.market import fear_greed_latest
+from analyzer.jobs import JOBS
+from analyzer.mail import accounts as mail_accounts
+from analyzer.mail import service as mail
+from analyzer.market import cotahist, fii_screener, long_history, macro, tesouro
+from analyzer.planner import action_plan, evaluate, ir_bolsa, projection, rebalance, tax
+from analyzer.portfolio import importer
+from analyzer.signals.service import latest_signals
+
+log = logging.getLogger(__name__)
+STATE: dict = {}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if app.state.with_scheduler:
+        from analyzer.scheduler import Scheduler
+
+        STATE["scheduler"] = Scheduler()
+        STATE["scheduler"].start(run_now=app.state.run_now)
+    yield
+    if "scheduler" in STATE:
+        STATE["scheduler"].shutdown()
+
+
+def create_app(with_scheduler: bool = True, run_now: bool = True) -> FastAPI:
+    app = FastAPI(title="Investiment Guide API", lifespan=lifespan)
+    app.state.with_scheduler = with_scheduler
+    app.state.run_now = run_now
+    app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:36254", "http://127.0.0.1:36254"],
+                       allow_methods=["*"], allow_headers=["*"])
+    # sem login: só aceita pedidos endereçados à própria máquina (barra DNS rebinding)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    app.include_router(router)
+    if dashboard := os.getenv("DASHBOARD_DIR"):
+        _serve_dashboard(app, Path(dashboard).resolve())
+    return app
+
+
+def _serve_dashboard(app: FastAPI, root: Path) -> None:
+    """No app instalado não há Vite: a própria API entrega o dashboard compilado."""
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(404)
+        file = (root / path).resolve()
+        return FileResponse(file if file.is_relative_to(root) and file.is_file() else root / "index.html")
+
+
+from fastapi import APIRouter  # noqa: E402 (router após create_app, por legibilidade)
+
+router = APIRouter(prefix="/api")
+
+
+def _f(v):
+    return float(v) if v is not None else None
+
+
+@router.get("/health")
+def health() -> dict:
+    db.fetch_one("SELECT 1")
+    return {"ok": True, "disclaimer": DISCLAIMER}
+
+
+_copom_cache: dict = {"at": 0.0, "data": []}
+
+
+def _copom() -> list[dict]:
+    if monotonic() - _copom_cache["at"] > 3600:
+        try:
+            _copom_cache.update(at=monotonic(), data=macro.copom_statements(3))
+        except Exception as exc:
+            log.info("comunicados do Copom indisponíveis: %s", exc)
+    return _copom_cache["data"]
+
+
+_focus_cache: dict = {"at": 0.0, "data": []}
+
+
+def _focus() -> list[dict]:
+    if monotonic() - _focus_cache["at"] > 3600 or not _focus_cache["data"]:
+        try:
+            _focus_cache.update(at=monotonic(), data=macro.focus())
+        except Exception as exc:
+            log.info("Focus indisponível: %s", exc)
+    return _focus_cache["data"]
+
+
+def _last_two(symbol: str) -> dict | None:
+    rows = db.fetch_all("SELECT ts, close FROM quotes WHERE symbol = %s ORDER BY ts DESC LIMIT 2", (symbol,))
+    if not rows:
+        return None
+    last = float(rows[0]["close"])
+    prev = float(rows[1]["close"]) if len(rows) > 1 else last
+    return {"symbol": symbol, "date": rows[0]["ts"].date().isoformat(), "close": last,
+            "change": last / prev - 1 if prev else 0}
+
+
+@router.get("/overview")
+def overview() -> dict:
+    bonds = [b for b in tesouro.latest()
+             if b["bond"] in ("Tesouro Selic 2031", "Tesouro IPCA+ 2035", "Tesouro IPCA+ 2045", "Tesouro IPCA+ 2050",
+                              "Tesouro Prefixado 2031", "Tesouro Renda+ Aposentadoria Extra 2065")]
+    last_run = db.fetch_one("SELECT * FROM runs ORDER BY started_at DESC LIMIT 1")
+    return {
+        "macro": macro.latest(),
+        "bonds": bonds,
+        "markets": [m for m in (_last_two(s) for s in ("IBOV", "USDBRL", "SP500", "BTCUSDT", "ETHUSDT")) if m],
+        "fear_greed": fear_greed_latest(),
+        "copom": _copom(),
+        "focus": _focus(),
+        "last_run": _run_dict(last_run) if last_run else None,
+        "disclaimer": DISCLAIMER,
+    }
+
+
+@router.get("/macro/{code}")
+def macro_series(code: str, days: int = 730) -> list[dict]:
+    rows = db.fetch_all("SELECT date, value FROM macro_series WHERE code = %s AND date > current_date - %s "
+                        "ORDER BY date", (code, days))
+    return [{"date": r["date"].isoformat(), "value": float(r["value"])} for r in rows]
+
+
+@router.get("/tesouro")
+def tesouro_latest() -> list[dict]:
+    return tesouro.latest()
+
+
+@router.get("/tesouro/history")
+def tesouro_history(bond: str, days: int = 365) -> list[dict]:
+    rows = db.fetch_all("SELECT date, buy_rate, sell_rate FROM treasury_rates WHERE bond = %s "
+                        "AND date > current_date - %s ORDER BY date", (bond, days))
+    return [{"date": r["date"].isoformat(), "buy_rate": _f(r["buy_rate"]), "sell_rate": _f(r["sell_rate"])}
+            for r in rows]
+
+
+@router.get("/quotes/{symbol}")
+def quotes(symbol: str, days: int = 400) -> list[dict]:
+    rows = db.fetch_all("SELECT ts, open, high, low, close, volume FROM quotes WHERE symbol = %s "
+                        "AND ts > now() - make_interval(days => %s) ORDER BY ts", (symbol.upper(), days))
+    return [{"time": r["ts"].date().isoformat(), "open": _f(r["open"]), "high": _f(r["high"]), "low": _f(r["low"]),
+             "close": _f(r["close"]), "volume": _f(r["volume"])} for r in rows]
+
+
+@router.get("/signals")
+def signals() -> list[dict]:
+    return latest_signals()
+
+
+@router.get("/signals/{symbol}/history")
+def signal_history(symbol: str, limit: int = 200) -> list[dict]:
+    rows = db.fetch_all("SELECT created_at, zone, score FROM signals WHERE symbol = %s ORDER BY created_at DESC "
+                        "LIMIT %s", (symbol.upper(), limit))
+    return [{"created_at": r["created_at"].isoformat(), "zone": r["zone"], "score": float(r["score"])}
+            for r in reversed(rows)]
+
+
+@router.get("/news")
+def news(category: str | None = None, source: str | None = None, ticker: str | None = None,
+         kind: str | None = None, preferred: bool | None = None, limit: int = 60) -> list[dict]:
+    where, params = ["1=1"], []
+    for cond, value in (("s.category = %s", category), ("s.slug = %s", source), ("a.kind = %s", kind),
+                        ("%s = ANY(an.tickers)", ticker.upper() if ticker else None),
+                        ("s.preferred = %s", preferred)):
+        if value is not None:
+            where.append(cond)
+            params.append(value)
+    rows = db.fetch_all(f"""
+        SELECT a.id, a.kind, a.title, a.url, a.published_at, a.collected_at, a.status, s.slug AS source_slug,
+               s.name AS source, s.category, s.preferred, an.summary, an.sentiment, an.sentiment_label,
+               an.finbert_label, an.tickers, an.thesis, an.horizon, an.provider, an.model
+        FROM articles a JOIN sources s ON s.slug = a.source_slug
+        LEFT JOIN article_analyses an ON an.article_id = a.id
+        WHERE {' AND '.join(where)}
+        ORDER BY coalesce(a.published_at, a.collected_at) DESC LIMIT %s""", (*params, limit))
+    return [{**r, "sentiment": _f(r["sentiment"]), "tickers": r["tickers"] or [],
+             "published_at": r["published_at"].isoformat() if r["published_at"] else None,
+             "collected_at": r["collected_at"].isoformat()} for r in rows]
+
+
+@router.get("/news/sentiment")
+def news_sentiment(days: int = 14) -> list[dict]:
+    rows = db.fetch_all("""
+        SELECT s.name AS source, s.preferred, count(*) AS n, avg(an.sentiment) AS avg_sentiment
+        FROM article_analyses an JOIN articles a ON a.id = an.article_id JOIN sources s ON s.slug = a.source_slug
+        WHERE an.analyzed_at > now() - make_interval(days => %s) GROUP BY s.name, s.preferred
+        ORDER BY s.preferred DESC, n DESC""", (days,))
+    return [{**r, "avg_sentiment": _f(r["avg_sentiment"])} for r in rows]
+
+
+@router.get("/sources")
+def sources() -> list[dict]:
+    return db.fetch_all("SELECT slug, name, kind, url, category, preferred, enabled FROM sources "
+                        "ORDER BY preferred DESC, category, name")
+
+
+@router.get("/digest/latest")
+def digest_latest() -> dict | None:
+    r = db.fetch_one("SELECT * FROM digests ORDER BY created_at DESC LIMIT 1")
+    return {**r, "created_at": r["created_at"].isoformat()} if r else None
+
+
+class StepIn(BaseModel):
+    start: str = Field(pattern=r"^\d{4}-\d{2}$")
+    monthly: float = Field(ge=0)
+
+
+class PlanIn(BaseModel):
+    initial: float = Field(ge=0)
+    steps: list[StepIn]
+    months: int = Field(240, ge=12, le=600)
+    pgbl_monthly: float = Field(0, ge=0)
+    inflation: float = Field(0.035, ge=0, le=0.5)
+    restitution: float = Field(0, ge=0)
+    age_now: int = Field(40, ge=18, le=90)
+    inss_age: int = Field(65, ge=50, le=90)
+    monthly_expense: float = Field(12000, ge=0)
+    rates: list[float] = Field(default_factory=lambda: [0.05, 0.06, 0.07])
+
+
+def _profile_plan() -> PlanIn:
+    p = app_config()["profile"]
+    return PlanIn(initial=p["initial"], steps=[StepIn(start=s["from"], monthly=s["monthly"]) for s in p["contributions"]],
+                  pgbl_monthly=p["pgbl_monthly"], inflation=p["inflation"], age_now=p["age"],
+                  monthly_expense=p["monthly_expense"],
+                  months=(p["retirement_year"] - int(p["contributions"][0]["from"][:4]) + 1) * 12)
+
+
+@router.get("/projection/default")
+def projection_default() -> dict:
+    plan = _profile_plan()
+    return {"input": plan.model_dump(), "result": _run_plan(plan)}
+
+
+@router.post("/projection")
+def projection_run(plan: PlanIn) -> dict:
+    return {"input": plan.model_dump(), "result": _run_plan(plan)}
+
+
+def _run_plan(plan: PlanIn) -> dict:
+    steps = [projection.Step(s.start, s.monthly) for s in plan.steps]
+    return projection.Plan(initial=plan.initial, steps=steps, start=min(s.start for s in plan.steps),
+                           months=plan.months, pgbl_monthly=plan.pgbl_monthly, inflation=plan.inflation,
+                           restitution=plan.restitution, age_now=plan.age_now, inss_age=plan.inss_age,
+                           monthly_expense=plan.monthly_expense, rates=plan.rates).run()
+
+
+class ActionPlanIn(BaseModel):
+    profile: str = Field(pattern="^(conservador|moderado|arrojado)$")
+    horizon_years: int = Field(10, ge=1, le=30)
+    initial: float = Field(0, ge=0)
+    monthly: float = Field(0, ge=0)
+    reserve: bool = False
+    reserve_pct: float | None = Field(None, ge=0, le=0.9)
+    exterior: str = Field("pouco", pattern="^(nao|pouco|bastante)$")
+    exterior_via: str = Field("b3", pattern="^(b3|fora)$")
+    cripto: bool = False
+    drop_reaction: str = Field("espero", pattern="^(vendo|espero|compro)$")
+    gross_income: float = Field(0, ge=0)
+
+
+def _plan_market(horizon_years: int) -> dict:
+    """Dados atuais e históricos usados pelo Plano de Ação."""
+    latest = macro.latest()
+    this_year = date.today().year
+    focus = {(f["indicador"], f["ano"]): f["mediana"] / 100 for f in _focus()}
+    bonds = tesouro.latest()
+    end = date(this_year + horizon_years, 12, 31)
+    contracted = {}
+    for cls, kind in (("ipca", "IPCA+"), ("pre", "Prefixado")):
+        bond = action_plan.pick_bond(bonds, kind, end)
+        if bond:
+            contracted[cls] = {"rate": bond["buy_rate"] / 100, "until": int(bond["maturity"][:4])}
+    wl = app_config()["market"]["watchlist"]
+    signals = {s["symbol"]: s for s in latest_signals()}
+
+    def candidates(group: str) -> list[dict]:
+        return [{"symbol": s, "zone": signals[s]["zone"], "score": signals[s]["score"],
+                 "sector": ((signals[s]["indicators"] or {}).get("fundamentos") or {}).get("setor")}
+                for s in wl.get(group, []) if s in signals]
+
+    symbols = [*wl.get("acoes", []), *wl.get("fiis", []), *wl.get("etfs", []), "BTCUSDT", "ETHUSDT"]
+    quotes_now = {s: _last_two(s) for s in symbols}
+    return {
+        "focus_ipca": {year: v for (name, year), v in focus.items() if name == "IPCA"},
+        "focus_selic": {year: v for (name, year), v in focus.items() if name == "Selic"},
+        "contracted": contracted,
+        "history": long_history.summary(),
+        "bonds": bonds,
+        "acoes": candidates("acoes"),
+        "fiis": candidates("fiis"),
+        "prices": {s: q["close"] for s, q in quotes_now.items() if q},
+        "price_date": max((q["date"] for q in quotes_now.values() if q), default=None),
+        "usdbrl": latest.get("usdbrl_ptax", {}).get("value"),
+    }
+
+
+@router.post("/plan")
+def action_plan_run(body: ActionPlanIn) -> dict:
+    market = _plan_market(body.horizon_years)
+    out = action_plan.build(action_plan.Answers(**body.model_dump()), market, importer.latest_positions())
+    return {**out, "price_date": market["price_date"], "disclaimer": DISCLAIMER}
+
+
+class EvaluateIn(BaseModel):
+    symbols: str = Field(max_length=300)
+
+
+@router.post("/evaluate")
+def evaluate_stocks(body: EvaluateIn) -> list[dict]:
+    symbols = evaluate.parse(body.symbols)
+    if not symbols or len(symbols) > evaluate.MAX_SYMBOLS:
+        raise HTTPException(400, f"informe de 1 a {evaluate.MAX_SYMBOLS} códigos separados por vírgula")
+    return evaluate.evaluate(symbols)
+
+
+@router.get("/tax/compare")
+def tax_compare(days: int = 730) -> dict:
+    cdi = macro.latest().get("cdi_anual", {}).get("value", 13.65) / 100
+    return {"cdi": cdi, "days": days, "status_pl_6155": tax.PL_6155_STATUS, "rows": tax.compare_products(cdi, days)}
+
+
+@router.get("/fiis/screener")
+def fiis_screener() -> list[dict]:
+    try:
+        return fii_screener.latest()
+    except Exception as exc:
+        log.warning("screener de FIIs falhou", exc_info=True)
+        raise HTTPException(502, f"dados da CVM/B3 indisponíveis: {exc}") from exc
+
+
+@router.post("/ir/calculate")
+async def ir_calculate(file: UploadFile) -> dict:
+    """Calcula em memória: o arquivo de negociações não é gravado."""
+    content = await file.read()
+    try:
+        trades = ir_bolsa.read_trades(content, file.filename or "")
+    except Exception as exc:
+        raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
+    return await asyncio.to_thread(ir_bolsa.calculate, trades, _kinds(set(trades["symbol"])))
+
+
+def _kinds(symbols: set[str]) -> dict[str, str]:
+    """Classe de cada código pelo COTAHIST; na falta, pela watchlist."""
+    year = date.today().year
+    try:
+        cotahist.year_file(year)
+    except Exception as exc:
+        log.warning("COTAHIST indisponível: %s", exc)
+    instruments = cotahist.instruments(year)
+    wl = app_config()["market"]["watchlist"]
+    fallback = {s: k for group, k in (("acoes", "acao"), ("fiis", "fii"), ("etfs", "etf")) for s in wl.get(group, [])}
+    return {s: (instruments.get(s) or {}).get("kind") or fallback.get(s) for s in symbols}
+
+
+@router.get("/portfolio")
+def portfolio() -> dict:
+    positions = importer.latest_positions()
+    by_class: dict[str, float] = {}
+    for p in positions:
+        by_class[p["asset_class"]] = by_class.get(p["asset_class"], 0) + p["value"]
+    target = app_config().get("portfolio_target", {})
+    return {"positions": positions, "total": sum(by_class.values()),
+            "allocation": rebalance.deviations(by_class, target) if positions else [], "target": target}
+
+
+@router.post("/portfolio/import")
+async def portfolio_import(file: UploadFile) -> dict:
+    content = await file.read()
+    name = (file.filename or "").lower()
+    try:
+        rows = importer.parse_b3_xlsx(content) if name.endswith((".xlsx", ".xls")) else importer.parse_csv(content)
+    except Exception as exc:
+        raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
+    if not rows:
+        raise HTTPException(400, "nenhuma posição encontrada no arquivo")
+    return {"import_id": importer.save(rows), "positions": len(rows)}
+
+
+def _run_dict(r: dict) -> dict:
+    return {**r, "started_at": r["started_at"].isoformat(),
+            "finished_at": r["finished_at"].isoformat() if r["finished_at"] else None}
+
+
+class EmailPrefs(BaseModel):
+    statement_senders: list[str] = Field(max_length=50)
+    newsletter_senders: list[str] = Field(max_length=50)
+    send_digest: bool
+
+
+@router.get("/email")
+def email_overview() -> dict:
+    docs = db.fetch_all("SELECT id, account, sender, subject, received_at, filename, imported_at FROM email_documents "
+                        "ORDER BY received_at DESC NULLS LAST LIMIT 100")
+    return {"accounts": mail_accounts.list_accounts(), "preferences": mail.preferences(),
+            "documents": [{**d, "received_at": d["received_at"].isoformat() if d["received_at"] else None,
+                           "imported_at": d["imported_at"].isoformat() if d["imported_at"] else None} for d in docs]}
+
+
+@router.put("/email/preferences")
+def email_preferences(prefs: EmailPrefs) -> dict:
+    value = prefs.model_dump()
+    for key in ("statement_senders", "newsletter_senders"):
+        value[key] = [s for s in (v.strip().lower() for v in value[key]) if len(s) > 3 and "." in s]
+    db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('email_preferences', %s, now()) "
+               "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (db.json(value),))
+    return email_overview()
+
+
+@router.post("/email/documents/{doc_id}/import")
+def email_import(doc_id: int) -> dict:
+    doc = db.fetch_one("SELECT path, filename FROM email_documents WHERE id = %s", (doc_id,))
+    if not doc or doc["filename"].lower().endswith(".pdf"):
+        raise HTTPException(400, "só é possível importar planilhas XLSX ou CSV")
+    content = Path(doc["path"]).read_bytes()
+    try:
+        is_csv = doc["filename"].lower().endswith(".csv")
+        rows = importer.parse_csv(content) if is_csv else importer.parse_b3_xlsx(content)
+    except Exception as exc:
+        raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
+    if not rows:
+        raise HTTPException(400, "nenhuma posição encontrada no arquivo")
+    importer.save(rows)
+    db.execute("UPDATE email_documents SET imported_at = now() WHERE id = %s", (doc_id,))
+    return {"positions": len(rows)}
+
+
+@router.get("/runs")
+def runs(limit: int = 50) -> list[dict]:
+    return [_run_dict(r) for r in db.fetch_all("SELECT * FROM runs ORDER BY started_at DESC LIMIT %s", (limit,))]
+
+
+class ConfigIn(BaseModel):
+    analysis_interval_minutes: int | None = Field(None, ge=1, le=1440)
+    collect_interval_minutes: int | None = Field(None, ge=1, le=1440)
+    llm_provider: str | None = Field(None, pattern="^(ollama|claude|openai|openrouter|auto)$")
+    llm_model_ollama: str | None = Field(None, max_length=120)
+    llm_model_claude: str | None = Field(None, max_length=120)
+    llm_model_openai: str | None = Field(None, max_length=120)
+    llm_model_openrouter: str | None = Field(None, max_length=120)
+    llm_priority: dict[Literal["news", "digest"], list[Literal["ollama", "claude", "openai", "openrouter"]]] | None = None
+
+
+@router.get("/config")
+def get_config() -> dict:
+    sched = STATE.get("scheduler")
+    return {
+        "analysis_interval_minutes": analysis_interval_minutes(),
+        "collect_interval_minutes": collect_interval_minutes(),
+        "llm_priority": llm_priority(),
+        "llm_provider": llm_provider_name(),
+        **{f"llm_model_{p}": llm_model(p) or "" for p in PROVIDERS},
+        "scheduler": sched.status() if sched else None,
+        "watchlist": app_config()["market"]["watchlist"],
+        "crypto": app_config()["market"]["crypto"],
+    }
+
+
+@router.put("/config")
+def put_config(cfg: ConfigIn) -> dict:
+    for key, value in cfg.model_dump(exclude_none=True).items():
+        db.execute("INSERT INTO settings (key, value, updated_at) VALUES (%s, %s, now()) "
+                   "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (key, db.json(value)))
+    return get_config()
+
+
+def _secrets_status() -> dict:
+    """Nunca devolve a chave: só se existe, de onde vem e os 4 últimos caracteres."""
+    stored = stored_secrets()
+
+    def status(name: str) -> dict:
+        value = stored.get(name) or env(name)
+        return {"configured": bool(value), "source": "tela" if stored.get(name) else "ambiente" if value else None,
+                "hint": value[-4:] if value and len(value) >= 12 else None}
+
+    return {name: status(name) for name in SECRET_KEYS}
+
+
+@router.get("/secrets")
+def get_secrets() -> dict:
+    return _secrets_status()
+
+
+@router.put("/secrets")
+def put_secrets(changes: dict[str, str | None]) -> dict:
+    if unknown := set(changes) - set(SECRET_KEYS):
+        raise HTTPException(400, f"chave desconhecida: {', '.join(sorted(unknown))}")
+    if any(v and len(v) > 500 for v in changes.values()):
+        raise HTTPException(400, "chave longa demais")
+    save_secrets(changes)
+    return _secrets_status()
+
+
+@router.get("/llm/models")
+def llm_models(provider: str) -> dict:
+    if provider not in ("ollama", "claude", "openai", "openrouter"):
+        raise HTTPException(404, "provedor desconhecido")
+    try:
+        from analyzer.llm.providers import list_models
+
+        return {"models": list_models(provider), "error": None}
+    except Exception as exc:
+        key = {"claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "openrouter": "OPENROUTER_API_KEY"}.get(provider)
+        if key and not secret(key):
+            return {"models": [], "error": "Informe a chave para ver a lista de modelos."}
+        return {"models": [], "error": str(exc)[:200]}
+
+
+@router.get("/llm/status")
+def llm_status() -> dict:
+    out: dict = {"provider": llm_provider_name()}
+    try:
+        from analyzer.llm.providers import OllamaProvider
+
+        o = OllamaProvider()
+        out["ollama"] = {"model": o.model, "available": o.available(),
+                         "installed": [m.model for m in o.client.list().models]}
+    except Exception as exc:
+        out["ollama"] = {"available": False, "error": str(exc)}
+    try:
+        from analyzer.llm.providers import ClaudeProvider
+
+        c = ClaudeProvider()
+        out["claude"] = {"model": c.model, "digest_model": c.digest_model, "available": c.available()}
+    except Exception as exc:
+        out["claude"] = {"available": False, "error": str(exc)[:200]}
+    for name in ("openai", "openrouter"):
+        try:
+            from analyzer.llm.providers import CompatibleProvider
+
+            c = CompatibleProvider(name)
+            out[name] = {"model": c.model, "available": c.available()}
+        except Exception as exc:
+            out[name] = {"available": False, "error": str(exc)[:200]}
+    return out
+
+
+@router.post("/run/{job}")
+def run_job(job: str) -> dict:
+    if job not in JOBS:
+        raise HTTPException(404, f"job desconhecido; opções: {sorted(JOBS)}")
+    threading.Thread(target=JOBS[job], daemon=True, name=f"manual-{job}").start()
+    return {"started": job}
+
+
+@router.get("/events")
+async def events():
+    """SSE: avisa o dashboard quando uma execução termina, para ele recarregar os dados."""
+
+    async def gen():
+        last = None
+        while True:
+            row = await asyncio.to_thread(db.fetch_one, "SELECT id, job, status, finished_at FROM runs "
+                                                        "WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1")
+            key = (row["id"], row["status"]) if row else None
+            if key != last and row:
+                if last is not None:
+                    yield {"event": "run", "data": json.dumps({"job": row["job"], "status": row["status"]})}
+                last = key
+            await asyncio.sleep(5)
+
+    return EventSourceResponse(gen())

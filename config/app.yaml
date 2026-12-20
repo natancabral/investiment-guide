@@ -1,0 +1,56 @@
+# Configuração geral. Valores aqui são o padrão; o que for salvo pela tela
+# Configurações do dashboard (tabela settings) tem prioridade.
+
+schedule:
+  analysis_interval_minutes: 60     # analyzer: mercado, cripto, notícias, sinais
+  collect_interval_minutes: 60      # news-collector (Java)
+  digest_cron: "0 7 * * *"          # resumo diário às 07:00
+
+llm:
+  provider: ollama                   # ollama | claude | auto
+  ollama:
+    base_url: http://localhost:11434
+    model: gemma3:4b                 # já instalado; recomendado depois: qwen3:8b
+    embed_model: bge-m3
+  claude:
+    model: claude-haiku-5-5          # volume (notícias)
+    digest_model: claude-sonnet-5-5  # resumo diário e vídeos longos
+  finbert_model: lucas-leme/FinBERT-PT-BR
+
+video:
+  whisper_model: small               # tiny | base | small | medium
+  max_minutes: 90
+
+market:
+  brapi_base_url: https://brapi.dev/api
+  watchlist:
+    acoes: [ITUB4, BBAS3, PETR4, VALE3, WEGE3, TAEE11, EGIE3, BBSE3]
+    fiis: [HGLG11, KNRI11, MXRF11, VISC11, BTLG11]
+    etfs: [BOVA11, IVVB11, MUND11, WRLD11, LFTB11, IMAB11]
+  crypto: [BTC/USDT, ETH/USDT]
+  crypto_exchange: binance
+
+# Alocação-alvo usada só para medir desvio (rebalanceamento).
+# Valores de EXEMPLO, não são recomendação: preencha com a sua (soma = 1.0).
+portfolio_target:
+  reserva: 0.40
+  renda_fixa_longa: 0.20
+  previdencia: 0.10
+  acoes_brasil: 0.10
+  fiis: 0.05
+  exterior: 0.10
+  cripto: 0.05
+
+# Seu caso (usado pela tela Projeção 2046 e pelo documento de análise)
+profile:
+  age: 40
+  retirement_year: 2046
+  initial: 100000
+  monthly_expense: 12000
+  gross_monthly_income: 20000
+  contributions:
+    - {from: 2027-01, monthly: 4000}
+    - {from: 2028-01, monthly: 5000}
+    - {from: 2029-01, monthly: 6000}
+  pgbl_monthly: 2400
+  inflation: 0.035

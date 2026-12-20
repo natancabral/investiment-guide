@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.investguide.collector</string>
+    <key>WorkingDirectory</key><string>/Users/natancabraldev/Development/projects/investiment-guide/news-collector</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home/bin/java</string>
+        <string>-jar</string>
+        <string>/Users/natancabraldev/Development/projects/investiment-guide/news-collector/target/news-collector-0.0.1-SNAPSHOT.jar</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home/bin</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>/Users/natancabraldev/Development/projects/investiment-guide/logs/collector.out.log</string>
+    <key>StandardErrorPath</key><string>/Users/natancabraldev/Development/projects/investiment-guide/logs/collector.err.log</string>
+</dict>
+</plist>

@@ -1,0 +1,91 @@
+{
+  "name": "investiment-guide-desktop",
+  "productName": "Investiment Guide",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "dashboard": "npm --prefix ../dashboard install && npm --prefix ../dashboard run build",
+    "start": "npm run dashboard && electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "npm run build:mac",
+    "build:mac": "npm run dashboard && electron-builder --mac",
+    "build:win": "npm run dashboard && electron-builder --win --x64",
+    "build:deb": "npm run dashboard && electron-builder --linux deb --x64",
+    "build:rpm": "npm run dashboard && electron-builder --linux rpm --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.investguide.desktop",
+    "productName": "Investiment Guide",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../analyzer",
+        "to": "runtime/analyzer",
+        "filter": [
+          "pyproject.toml",
+          "uv.lock",
+          "src/**",
+          "!**/__pycache__/**"
+        ]
+      },
+      {
+        "from": "../config",
+        "to": "runtime/config"
+      },
+      {
+        "from": "../db",
+        "to": "runtime/db"
+      },
+      {
+        "from": "../docker-compose.yml",
+        "to": "runtime/docker-compose.yml"
+      },
+      {
+        "from": "../dashboard/dist",
+        "to": "runtime/dashboard"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.finance",
+      "icon": "build/icon.png",
+      "target": [
+        "dir",
+        "dmg"
+      ],
+      "identity": null
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${name}-${version}-win-${arch}.${ext}"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Office",
+      "executableName": "investiment-guide",
+      "artifactName": "${name}-${version}-linux-${arch}.${ext}"
+    }
+  },
+  "description": "Acompanhamento local de investimentos (análise educacional)",
+  "homepage": "http://localhost",
+  "author": {
+    "name": "Investiment Guide",
+    "email": "noreply@investiment-guide.invalid"
+  }
+}

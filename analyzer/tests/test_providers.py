@@ -1,0 +1,44 @@
+import json
+import os
+
+from analyzer import config
+from analyzer.llm import providers
+
+
+def test_compatible_provider_parses_fenced_json(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "teste")
+    provider = providers.CompatibleProvider("openrouter", model="x/y")
+    answer = {"summary": "Selic mantida", "sentiment": 0.0, "sentiment_label": "neutro", "tickers": [],
+              "thesis": "", "horizon": "curto", "rationale": "Juros estáveis.", "relevance": 3}
+    monkeypatch.setattr(provider, "_request", lambda *a, **k: {
+        "choices": [{"message": {"content": "```json\n" + json.dumps(answer) + "\n```"}}]})
+    assert provider.analyze_news("Copom", "fonte", "PETR4 subiu").tickers == ["PETR4"]
+
+
+def test_fallback_uses_next_provider(monkeypatch):
+    class Ok:
+        name, model = "ollama", "m"
+
+        def write(self, system, prompt):
+            return "ok"
+
+    def build(name):
+        if name == "claude":
+            raise RuntimeError("sem chave")
+        return Ok()
+
+    monkeypatch.setattr(providers, "build_provider", build)
+    provider = providers.FallbackProvider(["claude", "ollama"])
+    assert provider.write("s", "p") == "ok"
+    assert (provider.name, provider.model) == ("ollama", "m")
+
+
+def test_secrets_saved_privately_and_override_env(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "SECRETS_FILE", tmp_path / "secrets.json")
+    monkeypatch.setenv("OPENAI_API_KEY", "do-ambiente")
+    config.save_secrets({"OPENAI_API_KEY": " da-tela "})
+    assert config.secret("OPENAI_API_KEY") == "da-tela"
+    if os.name != "nt":
+        assert (tmp_path / "secrets.json").stat().st_mode & 0o777 == 0o600
+    config.save_secrets({"OPENAI_API_KEY": None})
+    assert config.secret("OPENAI_API_KEY") == "do-ambiente"

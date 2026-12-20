@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.investguide.analyzer</string>
+    <key>WorkingDirectory</key><string>/Users/natancabraldev/Development/projects/investiment-guide/analyzer</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/uv</string>
+        <string>run</string>
+        <string>analyzer</string>
+        <string>serve</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home/bin</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>/Users/natancabraldev/Development/projects/investiment-guide/logs/analyzer.out.log</string>
+    <key>StandardErrorPath</key><string>/Users/natancabraldev/Development/projects/investiment-guide/logs/analyzer.err.log</string>
+</dict>
+</plist>

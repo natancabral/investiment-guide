@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Configuração</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 20px 26px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  section { border: 1px solid #8884; border-radius: 12px; padding: 14px 16px; margin-top: 14px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 0; background: #5b2bb5; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #8886; width: 100%; box-sizing: border-box; }
+  label { display: block; margin: 8px 0; font-weight: 600; }
+  label span, .muted { font-weight: 400; opacity: .7; }
+  .line { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; }
+  .ok { color: #1a9b55; } .bad { color: #d64545; }
+  pre { max-height: 150px; overflow: auto; background: #8881; padding: 8px; border-radius: 8px; white-space: pre-wrap; font-size: 11px; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+</style>
+</head>
+<body>
+  <h1>Configuração</h1>
+  <div class="muted">Tudo roda no seu computador. Não há login.</div>
+  <p id="error" class="bad" role="alert"></p>
+
+  <section>
+    <h2>1. Programas necessários</h2>
+    <div id="prereqs">Verificando…</div>
+    <p id="wingetTerms" class="muted" hidden>Instalar usa o winget e aceita os termos de cada programa.</p>
+    <button id="refresh">Verificar</button>
+  </section>
+
+  <section>
+    <h2>2. Instalar banco, Python, bibliotecas e modelo de IA</h2>
+    <button id="install" disabled>Instalar</button> <span id="installed" class="ok"></span>
+    <pre id="log" hidden></pre>
+  </section>
+
+  <section>
+    <h2>3. Chaves (todas opcionais)</h2>
+    <label>Token brapi.dev <span>cotações da B3 · brapi.dev/dashboard</span><input type="password" id="BRAPI_TOKEN" autocomplete="off"></label>
+    <label>Chave da Anthropic (Claude) <span>sem ela a IA é o Ollama · console.anthropic.com</span><input type="password" id="ANTHROPIC_API_KEY" autocomplete="off"></label>
+    <label>Chave da OpenAI (ChatGPT) <span>platform.openai.com/api-keys</span><input type="password" id="OPENAI_API_KEY" autocomplete="off"></label>
+    <label>Chave do OpenRouter <span>openrouter.ai/keys</span><input type="password" id="OPENROUTER_API_KEY" autocomplete="off"></label>
+    <p class="muted">O provedor e o modelo são escolhidos depois, na tela Configurações.</p>
+    <label>Client ID da Microsoft <span>só para conectar Hotmail/Outlook</span><input id="MS_CLIENT_ID" autocomplete="off"></label>
+    <details><summary class="muted">Como criar o Client ID</summary>
+      <ol class="muted">
+        <li>Em entra.microsoft.com, abra "Registros de aplicativo" e crie um novo (a Microsoft pode pedir uma conta Azure gratuita).</li>
+        <li>Tipos de conta: inclua contas pessoais da Microsoft.</li>
+        <li>Em Autenticação, ative "Permitir fluxos de cliente público".</li>
+        <li>Em Permissões de API (Microsoft Graph, delegadas): User.Read, Mail.Read, Mail.Send e offline_access.</li>
+        <li>Copie o "ID do aplicativo (cliente)".</li>
+      </ol>
+    </details>
+    <button id="saveKeys">Salvar chaves</button> <span id="keysSaved" class="ok"></span>
+  </section>
+
+  <section>
+    <h2>4. Testar as APIs</h2>
+    <button id="check" class="needs-install" disabled>Testar</button>
+    <div id="checks"></div>
+  </section>
+
+  <section>
+    <h2>5. E-mail (opcional)</h2>
+    <p class="muted">O app lê só mensagens dos remetentes que você escolher na tela E-mail e, se você ativar, envia o resumo diário para o seu próprio endereço.</p>
+    <div id="accounts"></div>
+    <fieldset class="needs-install" disabled>
+      <label>Gmail<input type="email" id="gmailAddress" placeholder="voce@gmail.com"></label>
+      <label>Senha de app do Google <span>myaccount.google.com/apppasswords · exige verificação em duas etapas. Não é a sua senha normal.</span><input type="password" id="gmailPassword" autocomplete="off"></label>
+      <button id="gmail">Conectar Gmail</button>
+      <button id="outlook">Conectar Hotmail/Outlook</button>
+      <p id="outlookCode"></p>
+    </fieldset>
+  </section>
+
+  <section>
+    <button id="open" class="needs-install" disabled>Abrir o Investiment Guide</button>
+  </section>
+  <script src="setup.js"></script>
+</body>
+</html>
