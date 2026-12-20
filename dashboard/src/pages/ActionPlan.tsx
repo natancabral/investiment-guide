@@ -1,10 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { brl, num, pct, post } from "../api";
+import { brl, pct, post } from "../api";
 import EvaluateStocks from "../components/EvaluateStocks";
+import BuyTable, { type Item } from "../components/BuyTable";
+import TaxInfo from "../components/TaxInfo";
 
-interface Item { asset_class: string; name: string; amount: number; price: number | null; quantity: number | null; risk: string; note: string }
 interface Hist { since: string; until: string; nominal: number; real: number; volatility: number; max_drop: number; worst_12m: number; best_12m: number; window_years: number; p10: number; p50: number; p90: number }
 interface Plan {
   allocation: { asset_class: string; label: string; weight: number; risk: string; why: string }[];
@@ -34,21 +35,6 @@ const Risk = ({ r }: { r: string }) => <span className={`pill ${riskClass(r)}`}>
 
 function Question({ label, children }: { label: string; children: ReactNode }) {
   return <label className="f q"><span>{label}</span>{children}</label>;
-}
-
-function Items({ items }: { items: Item[] }) {
-  return (
-    <table><thead><tr><th>O que comprar</th><th>Valor</th><th>Preço de referência</th><th>Quantidade</th><th>Risco</th></tr></thead>
-      <tbody>{items.map((i) => (
-        <tr key={i.asset_class + i.name}>
-          <td><b>{i.name}</b>{i.note && <div className="muted">{i.note}</div>}</td>
-          <td>{brl(i.amount)}</td>
-          <td>{i.price ? brl(i.price, 2) : "—"}</td>
-          <td>{i.quantity === null ? "pelo valor" : i.quantity === 0 ? "valor não compra 1 cota: acumule" : num(i.quantity, Number.isInteger(i.quantity) ? 0 : 6)}</td>
-          <td><Risk r={i.risk} /></td>
-        </tr>
-      ))}</tbody></table>
-  );
 }
 
 export default function ActionPlan() {
@@ -114,9 +100,9 @@ export default function ActionPlan() {
               <td><Risk r={a.risk} /></td><td className="muted">{a.why}</td></tr>
           ))}</tbody></table>
 
-        {p.today.length > 0 && <><h3>O que comprar hoje</h3><Items items={p.today} /></>}
-        {p.monthly.length > 0 && <><h3>O que comprar a cada mês</h3><Items items={p.monthly} /></>}
-        <p className="muted">Preços de fechamento até {p.price_date ?? "—"}; confira na corretora antes de comprar. Para menos de 100 ações, use o mercado fracionário (código com F no final). Ações e FIIs saem só da sua lista acompanhada, ordenados pelo sinal de preço.</p>
+        {p.today.length > 0 && <><h3>O que comprar hoje</h3><BuyTable items={p.today} /></>}
+        {p.monthly.length > 0 && <><h3>O que comprar a cada mês</h3><BuyTable items={p.monthly} /></>}
+        <p className="muted">Preços de fechamento até {p.price_date ?? "—"}; confira na corretora antes de comprar. Para menos de 100 ações, use o mercado fracionário (código com F no final). Ações e FIIs saem só da sua lista acompanhada, ordenados pelo sinal de preço. Na análise, "inflação subir" usa 10% ao ano e "deflação" usa -1% ao ano, como exemplos; a coluna "É bom?" segue regras fixas, para estudo, e não é recomendação.</p>
 
         <h3>Projeção ano a ano</h3>
         <div className="chartbox" style={{ height: 300 }}><ResponsiveContainer><LineChart data={p.projection}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="year" tickFormatter={(y) => `ano ${y}`} /><YAxis width={100} tickFormatter={(v) => brl(v)} /><Tooltip formatter={(v) => brl(Number(v))} labelFormatter={(y) => `ano ${y}`} /><Legend />
@@ -124,6 +110,8 @@ export default function ActionPlan() {
         <table><thead><tr><th>Ano</th><th>Você colocou</th><th>Pessimista</th><th>Base</th><th>Otimista</th><th>IR na base</th><th>Você colocou em dinheiro de hoje</th><th>Base em dinheiro de hoje</th><th>Pessimista em dinheiro de hoje</th></tr></thead>
           <tbody>{p.projection.filter((r) => r.year <= 5 || r.year % 5 === 0 || r.year === p.projection.length).map((r) => <tr key={r.year}><td>{r.year}</td><td>{brl(r.invested)}</td><td className={r.pessimista < r.invested ? "negativo" : ""}>{brl(r.pessimista)}</td><td><b>{brl(r.base)}</b></td><td>{brl(r.otimista)}</td><td>{brl(r.tax)}</td><td>{brl(r.invested_today)}</td><td>{brl(r.base_today)}</td><td className={r.pessimista_today < r.invested_today ? "negativo" : ""}>{brl(r.pessimista_today)}</td></tr>)}</tbody></table>
         <p className="muted">Valores já sem o IR se você resgatasse naquele ano: renda fixa pela tabela regressiva, ações, exterior e cripto a 15%, FIIs com rendimento isento e 20% sobre a valorização da cota; custódia de 0,2% em IPCA+ e prefixado. Não inclui corretagem, IOF de câmbio nem isenções para vendas pequenas. Juros e inflação seguem o Focus enquanto houver; depois usam o longo prazo. Retorno médio ao ano (pessimista / base / otimista): {Object.entries(p.rates).map(([k, r]) => `${k}: ${r.map((x) => pct(x, 1)).join(" / ")}`).join("; ")}.</p>
+
+        <TaxInfo classes={[...p.allocation.map((a) => a.asset_class), ...(p.reserve ? ["reserva"] : [])]} />
 
         {Object.keys(p.history).length > 0 ? <>
           <h3>O que o histórico mostra</h3>

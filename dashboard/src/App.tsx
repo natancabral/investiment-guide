@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api";
 import ActionPlan from "./pages/ActionPlan";
+import Ai from "./pages/Ai";
 import Config from "./pages/Config";
 import Crypto from "./pages/Crypto";
 import Email from "./pages/Email";
@@ -63,6 +64,7 @@ export default function App() {
             {menus.map(([label, items]) => <Menu key={label} label={label} items={items} />)}
             <NavLink to="/carteira">Carteira</NavLink>
             <NavLink to="/email">E-mail</NavLink>
+            <NavLink to="/ia">IA</NavLink>
             <NavLink to="/config">Configurações</NavLink>
           </nav>
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}>{theme === "dark" ? "☀" : "☾"}</button>
@@ -83,6 +85,7 @@ export default function App() {
           <Route path="/noticias" element={<News />} />
           <Route path="/impostos" element={<Taxes />} />
           <Route path="/email" element={<Email />} />
+          <Route path="/ia" element={<Ai />} />
           <Route path="/config" element={<Config />} />
         </Routes>
         <div className="disclaimer">{health.data?.disclaimer ?? "Análise educacional, não é recomendação de investimento."} A plataforma não envia ordens.</div>

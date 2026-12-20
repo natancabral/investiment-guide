@@ -1,14 +1,14 @@
 """Regras de IR para pessoa física (Brasil), vigentes e previstas para 2027.
 
-PL 6.155/2026: aprovado e enviado à sanção em 11/12/2026 (prazo até 04/01/2027).
-Se o texto final mudar, ajuste LCI_LCA_RATE_2027 e ISENTOS_TRIBUTADOS_2027.
+Lei 15.588/2026 (15/12/2026): 5% sobre LCI, LCA, CRI, CRA e LIG emitidos a partir de 2027.
+Se a regra mudar, ajuste LCI_LCA_RATE_2027 e ISENTOS_TRIBUTADOS_2027.
 """
 
 from __future__ import annotations
 
 from datetime import date
 
-PL_6155_STATUS = "aprovado pelo Congresso, aguardando sanção (prazo 04/01/2027)"
+PL_6155_STATUS = "virou a Lei 15.588/2026: 5% de IR nas emissões a partir de 2027"
 CUTOFF_2027 = date(2027, 1, 1)
 LCI_LCA_RATE_2027 = 0.05
 ISENTOS_TRIBUTADOS_2027 = {"LCI", "LCA", "CRI", "CRA", "LIG"}

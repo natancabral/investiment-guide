@@ -1,0 +1,19 @@
+{
+  "name": "investiment-guide",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Acompanhamento local de investimentos (análise educacional)",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "node scripts/run.mjs start",
+    "dev": "node scripts/run.mjs dev",
+    "test": "node scripts/run.mjs test",
+    "build": "node scripts/run.mjs build",
+    "build:mac": "node scripts/run.mjs build mac",
+    "build:win": "node scripts/run.mjs build win",
+    "build:deb": "node scripts/run.mjs build deb",
+    "build:rpm": "node scripts/run.mjs build rpm"
+  }
+}

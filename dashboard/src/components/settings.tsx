@@ -1,0 +1,43 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { api, put } from "../api";
+
+type SecretStatus = { configured: boolean; source: "tela" | "ambiente" | null; hint: string | null };
+
+export const errorText = (e: unknown) => <span className="err" role="alert">{(e as Error).message}</span>;
+export const useConfig = () => useQuery({ queryKey: ["config"], queryFn: () => api<any>("/config") });
+const useSecrets = () => useQuery({ queryKey: ["secrets"], queryFn: () => api<Record<string, SecretStatus>>("/secrets") });
+
+/** Salva em /config ou /secrets e relê o que depende da mudança. */
+export function useSave(path: "/config" | "/secrets", done: () => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: unknown) => put(path, body),
+    onSuccess: async () => {
+      await Promise.all(["config", "secrets", "llm", "models"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+      done();
+    },
+  });
+}
+
+export function KeyField({ name, label, site }: { name: string; label: string; site?: string }) {
+  const [value, setValue] = useState("");
+  const status = useSecrets().data?.[name];
+  const save = useSave("/secrets", () => setValue(""));
+  const saved = status?.configured
+    ? `${status.hint ? `termina em ${status.hint}, ` : ""}${status.source === "tela" ? "salva nesta tela" : "vinda do ambiente (.env ou app)"}`
+    : "não informada";
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (value.trim()) save.mutate({ [name]: value }); }}>
+      <label className="f">{label}
+        <input type="password" autoComplete="off" value={value} placeholder={status?.configured ? "digite para trocar" : "cole a chave"} onChange={(e) => setValue(e.target.value)} />
+      </label>
+      <p className="muted small">Chave {saved}. {site && <a href={site} target="_blank" rel="noreferrer">Onde pegar</a>}</p>
+      <div className="row">
+        <button disabled={!value.trim() || save.isPending}>Salvar chave</button>
+        {status?.source === "tela" && <button type="button" className="sec" disabled={save.isPending} onClick={() => save.mutate({ [name]: null })}>Remover</button>}
+        {save.isError && errorText(save.error)}
+      </div>
+    </form>
+  );
+}

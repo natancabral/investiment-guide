@@ -124,9 +124,6 @@ label.f textarea { min-width:280px; font:inherit; font-weight:400; padding:8px; 
 /* configurações */
 .small { font-size:12px; margin:4px 0 8px; }
 .card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px; }
-.card label.f input { width:100%; }
+.card label.f input, .card label.f select { width:100%; }
+.card label.f { margin-bottom:8px; }
 .card .row { margin-bottom:8px; }
-.order { list-style:none; margin:0 0 10px; padding:0; }
-.order li { display:flex; align-items:center; gap:6px; padding:4px 0; border-bottom:1px solid var(--line); }
-.order li span { flex:1; }
-.order button { padding:2px 9px; }

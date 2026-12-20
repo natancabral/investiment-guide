@@ -1,0 +1,118 @@
+// Um comando faz tudo: instala o que falta e roda. Uso: node scripts/run.mjs start|dev|test|build [alvos]
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DESKTOP = path.join(ROOT, "desktop");
+const DASHBOARD = path.join(ROOT, "dashboard");
+const WINDOWS = process.platform === "win32";
+
+// no Windows npm/npx são .cmd e só rodam pelo shell
+const options = (cwd) => ({ cwd, stdio: "inherit", shell: WINDOWS });
+
+function run(cmd, args, cwd = ROOT) {
+  console.log(`\n> ${cmd} ${args.join(" ")}`);
+  const { status, error } = spawnSync(cmd, args, options(cwd));
+  if (error || status !== 0) fail(`Falhou: ${cmd} ${args.join(" ")}${error ? ` (${error.message})` : ""}`);
+}
+
+const has = (cmd) => spawnSync(cmd, ["--version"], { stdio: "ignore", shell: WINDOWS }).status === 0;
+
+function fail(message) {
+  console.error(`\n✗ ${message}`);
+  process.exit(1);
+}
+
+/** `npm ci` só na primeira vez ou quando o package-lock muda. */
+function deps(dir) {
+  const installed = path.join(dir, "node_modules", ".package-lock.json");
+  const lock = path.join(dir, "package-lock.json");
+  if (fs.existsSync(installed) && fs.statSync(installed).mtimeMs >= fs.statSync(lock).mtimeMs) return;
+  run("npm", ["ci"], dir);
+}
+
+function prepare() {
+  deps(DASHBOARD);
+  deps(DESKTOP);
+}
+
+function start() {
+  prepare();
+  run("npm", ["run", "build"], DASHBOARD);
+  // o próprio app instala Docker, uv/Python, Deno e Ollama na primeira abertura
+  run("npx", ["--no", "--", "electron", "."], DESKTOP);
+}
+
+const HOSTS = { mac: ["darwin"], win: ["darwin", "win32"], deb: ["darwin", "linux"], rpm: ["darwin", "linux"] };
+const ARGS = { mac: ["--mac"], win: ["--win", "--x64"], deb: ["--linux", "deb", "--x64"], rpm: ["--linux", "rpm", "--x64"] };
+
+function ensureRpm() {
+  if (has("rpmbuild")) return;
+  if (process.platform === "darwin" && has("brew")) return run("brew", ["install", "rpm"]);
+  fail("Falta o rpmbuild. Debian/Ubuntu: sudo apt install rpm. Fedora: sudo dnf install rpm-build.");
+}
+
+function build(wanted) {
+  const all = Object.keys(HOSTS);
+  const unknown = wanted.filter((t) => !all.includes(t));
+  if (unknown.length) fail(`Alvo desconhecido: ${unknown.join(", ")}. Use: ${all.join(", ")}`);
+  const blocked = wanted.filter((t) => !HOSTS[t].includes(process.platform));
+  if (blocked.length) fail(`Este sistema não gera: ${blocked.join(", ")}`);
+  const targets = wanted.length ? wanted : all.filter((t) => HOSTS[t].includes(process.platform));
+  prepare();
+  if (targets.includes("rpm")) ensureRpm();
+  run("npm", ["run", "build"], DASHBOARD);
+  for (const target of targets)
+    run("npx", ["--no", "--", "electron-builder", ...ARGS[target], "--publish", "never"], DESKTOP);
+  console.log(`\n✓ Pronto: ${targets.join(", ")} em desktop/release/`);
+}
+
+const busy = (port) => new Promise((resolve) => {
+  const socket = net.connect(port, "localhost");
+  socket.once("connect", () => { socket.destroy(); resolve(true); });
+  socket.once("error", () => resolve(false));
+});
+
+/** Ambiente de desenvolvimento num terminal só: banco, API e dashboard. Ctrl+C para os dois. */
+async function dev() {
+  for (const cmd of ["docker", "uv"]) if (!has(cmd)) fail(`Instale o ${cmd} (ou use "npm start", que instala pelo assistente).`);
+  for (const port of [28417, 36254]) if (await busy(port)) fail(`Porta ${port} ocupada: o ambiente já está rodando? (make stop)`);
+  const env = path.join(ROOT, ".env");
+  if (!fs.existsSync(env)) fs.copyFileSync(path.join(ROOT, ".env.example"), env);
+  deps(DASHBOARD);
+  run("docker", ["compose", "up", "-d", "--wait", "postgres"]);
+  run("docker", ["compose", "run", "--rm", "flyway"]);
+  const children = [
+    spawn("uv", ["run", "analyzer", "serve"], options(path.join(ROOT, "analyzer"))),
+    spawn("npm", ["run", "dev"], options(DASHBOARD)),
+  ];
+  console.log("\n✓ Dashboard em http://localhost:36254 (Ctrl+C para parar)\n");
+  let stopping = false;
+  const stop = (code = 0) => {
+    if (stopping) return;
+    stopping = true;
+    process.exitCode = code;
+    for (const child of children) {
+      if (WINDOWS) spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"]);
+      else child.kill("SIGTERM");
+    }
+  };
+  for (const child of children) child.on("exit", (code) => stop(code ?? 0));
+  process.on("SIGINT", () => stop());
+  process.on("SIGTERM", () => stop());
+}
+
+function test() {
+  prepare();
+  run("npm", ["test"], DESKTOP);
+  run("npm", ["run", "build"], DASHBOARD);
+  run("uv", ["run", "--extra", "dev", "pytest", "-q"], path.join(ROOT, "analyzer"));
+}
+
+const [command, ...rest] = process.argv.slice(2);
+const commands = { start, dev, test, build: () => build(rest) };
+if (!commands[command]) fail(`Use: ${Object.keys(commands).join(" | ")}`);
+await commands[command]();
