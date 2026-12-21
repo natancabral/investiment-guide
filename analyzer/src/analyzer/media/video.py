@@ -9,11 +9,13 @@ from __future__ import annotations
 import logging
 import re
 import tempfile
+import time
 from pathlib import Path
 
 from analyzer.config import app_config
 
 log = logging.getLogger(__name__)
+DOWNLOAD_TRIES = 3
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})")
 
 
@@ -44,8 +46,15 @@ def whisper(url: str) -> tuple[str, str] | None:
     with tempfile.TemporaryDirectory() as tmp:
         opts = {"format": "bestaudio/best", "outtmpl": str(Path(tmp) / "audio.%(ext)s"), "quiet": True,
                 "match_filter": yt_dlp.utils.match_filter_func(f"duration < {cfg['max_minutes'] * 60}")}
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
+        for attempt in range(DOWNLOAD_TRIES):  # o YouTube devolve 403 de forma intermitente
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    ydl.download([url])
+                break
+            except yt_dlp.utils.DownloadError:
+                if attempt == DOWNLOAD_TRIES - 1:
+                    raise
+                time.sleep(3 * (attempt + 1))
         files = list(Path(tmp).glob("audio.*"))
         if not files:
             return None

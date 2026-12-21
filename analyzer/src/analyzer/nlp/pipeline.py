@@ -13,6 +13,7 @@ from analyzer.nlp import finbert
 
 log = logging.getLogger(__name__)
 LONG_VIDEO_CHARS = 40_000
+MAX_ATTEMPTS = 3  # falhas passageiras (403 do YouTube, IA fora do ar) voltam para a fila até este limite
 
 
 def sync_sources() -> None:
@@ -52,7 +53,8 @@ def enrich_pending(limit: int = 40) -> int:
     articles = db.fetch_all("""
         SELECT a.id, a.kind, a.title, a.summary, a.content, a.url, s.name AS source, s.preferred
         FROM articles a JOIN sources s ON s.slug = a.source_slug
-        WHERE a.status = 'new' ORDER BY s.preferred DESC, a.published_at DESC NULLS LAST LIMIT %s""", (limit,))
+        WHERE a.status = 'new' OR (a.status = 'failed' AND a.attempts < %s)
+        ORDER BY s.preferred DESC, a.attempts, a.published_at DESC NULLS LAST LIMIT %s""", (MAX_ATTEMPTS, limit))
     done = 0
     for a in articles:
         try:
@@ -80,5 +82,5 @@ def enrich_pending(limit: int = 40) -> int:
             done += 1
         except Exception as exc:
             log.warning("falha ao enriquecer artigo %s: %s", a["id"], exc)
-            db.execute("UPDATE articles SET status = 'failed' WHERE id = %s", (a["id"],))
+            db.execute("UPDATE articles SET status = 'failed', attempts = attempts + 1 WHERE id = %s", (a["id"],))
     return done
