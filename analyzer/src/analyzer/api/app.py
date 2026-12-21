@@ -13,14 +13,14 @@ from pathlib import Path
 from time import monotonic
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from analyzer import DISCLAIMER, db
+from analyzer import DISCLAIMER, db, trace
 from analyzer.collector import youtube_list
 from analyzer.config import (
     PROVIDERS,
@@ -71,6 +71,8 @@ def create_app(with_scheduler: bool = True, run_now: bool = True) -> FastAPI:
                        allow_methods=["*"], allow_headers=["*"])
     # sem login: só aceita pedidos endereçados à própria máquina (barra DNS rebinding)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    trace.install(setting("trace"))
+    app.middleware("http")(_trace_request)
     app.include_router(router)
     if dashboard := os.getenv("DASHBOARD_DIR"):
         _serve_dashboard(app, Path(dashboard).resolve())
@@ -86,6 +88,43 @@ def _serve_dashboard(app: FastAPI, root: Path) -> None:
             raise HTTPException(404)
         file = (root / path).resolve()
         return FileResponse(file if file.is_relative_to(root) and file.is_file() else root / "index.html")
+
+
+# o próprio /api/trace e o SSE (conexão longa) ficariam só fazendo barulho
+_UNTRACED = ("/api/trace", "/api/events")
+
+
+async def _trace_request(request: Request, call_next):
+    path = request.url.path
+    if not trace.enabled() or not path.startswith("/api") or path.startswith(_UNTRACED):
+        return await call_next(request)
+    started = monotonic()
+    body = await request.body()
+    detail: dict = {"request_headers": trace.redact_headers(request.headers)}
+    # PUT /secrets carrega as chaves: o corpo nunca entra no trace
+    detail["request_body"] = ("<oculto: chaves>" if path == "/api/secrets" and body
+                              else trace.body_text(body, request.headers.get("content-type")))
+    full = trace.redact_url(str(request.url.path) + (f"?{request.url.query}" if request.url.query else ""))
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        trace.record("entrada", f"{request.method} {path} ✗ {type(exc).__name__}", level="error",
+                     method=request.method, path=full, status=500, ms=round((monotonic() - started) * 1000),
+                     detail={**detail, "error": trace.redact_text(f"{type(exc).__name__}: {exc}")})
+        raise
+    ms = round((monotonic() - started) * 1000)
+    content_type = response.headers.get("content-type", "")
+    if trace.STATE["bodies"] and "json" in content_type:
+        chunks = [chunk async for chunk in response.body_iterator]  # type: ignore[attr-defined]
+        raw = b"".join(c if isinstance(c, bytes) else c.encode() for c in chunks)
+        detail["response_body"] = trace.body_text(raw, content_type)
+        response = Response(raw, status_code=response.status_code, headers=dict(response.headers),
+                            media_type=response.media_type)
+    status = response.status_code
+    trace.record("entrada", f"{request.method} {path} → {status}",
+                 level="error" if status >= 500 else "warn" if status >= 400 else "info",
+                 method=request.method, path=full, status=status, ms=ms, detail=detail)
+    return response
 
 
 from fastapi import APIRouter  # noqa: E402 (router após create_app, por legibilidade)
@@ -333,6 +372,7 @@ def _plan_market(horizon_years: int) -> dict:
         "prices": {s: q["close"] for s, q in quotes_now.items() if q},
         "price_date": max((q["date"] for q in quotes_now.values() if q), default=None),
         "usdbrl": latest.get("usdbrl_ptax", {}).get("value"),
+        "institutions": institutions.overview()["institutions"],
     }
 
 
@@ -500,6 +540,8 @@ def get_config() -> dict:
 @router.put("/config")
 def put_config(cfg: ConfigIn) -> dict:
     for key, value in cfg.model_dump(exclude_none=True).items():
+        if trace.enabled():
+            trace.record("config", f"{key} alterado", key=key, detail={"novo valor": value, "anterior": setting(key)})
         db.execute("INSERT INTO settings (key, value, updated_at) VALUES (%s, %s, now()) "
                    "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (key, db.json(value)))
     return get_config()
@@ -527,7 +569,10 @@ def get_youtube() -> dict:
 @router.put("/youtube")
 def put_youtube(body: YoutubeIn) -> dict:
     """Salva a lista de canais/vídeos e resolve cada linha (pode levar alguns segundos)."""
-    youtube_list.save(body.text)
+    resolved = youtube_list.save(body.text)
+    if trace.enabled():
+        trace.record("config", "lista do YouTube alterada", key=youtube_list.LIST_KEY,
+                     detail={"linhas": len(resolved), "com erro": sum(not r["ok"] for r in resolved.values())})
     return _youtube_state()
 
 
@@ -555,6 +600,8 @@ def put_secrets(changes: dict[str, str | None]) -> dict:
     if any(v and len(v) > 500 for v in changes.values()):
         raise HTTPException(400, "chave longa demais")
     save_secrets(changes)
+    for name, value in changes.items():
+        trace.record("config", f"chave {name} {'salva' if value else 'removida'}", key=name)
     return _secrets_status()
 
 
@@ -630,17 +677,26 @@ def institution_suggestion_review(suggestion_id: int, body: ReviewIn) -> dict:
 def run_job(job: str) -> dict:
     if job not in JOBS:
         raise HTTPException(404, f"job desconhecido; opções: {sorted(JOBS)}")
+    trace.record("job", f"{job} pedido manualmente", job=job)
     threading.Thread(target=JOBS[job], daemon=True, name=f"manual-{job}").start()
     return {"started": job}
 
 
 @router.get("/events")
 async def events():
-    """SSE: avisa o dashboard quando uma execução termina, para ele recarregar os dados."""
+    """SSE: avisa o dashboard quais jobs estão rodando (Python, Java ou Node) e quando um termina,
+    para ele mostrar o indicador de atualização e recarregar os dados."""
 
     async def gen():
         last = None
+        running_last = None
         while True:
+            rows = await asyncio.to_thread(db.fetch_all, "SELECT service, job, started_at FROM runs WHERE status = 'running' "
+                                                         "AND started_at > now() - interval '2 hours' ORDER BY started_at")
+            running = [{"service": r["service"], "job": r["job"], "started_at": r["started_at"].isoformat()} for r in rows]
+            if running != running_last:
+                yield {"event": "running", "data": json.dumps(running)}
+                running_last = running
             row = await asyncio.to_thread(db.fetch_one, "SELECT id, job, status, finished_at FROM runs "
                                                         "WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1")
             key = (row["id"], row["status"]) if row else None
@@ -651,3 +707,29 @@ async def events():
             await asyncio.sleep(5)
 
     return EventSourceResponse(gen())
+
+
+class TraceIn(BaseModel):
+    enabled: bool | None = None
+    bodies: bool | None = None
+
+
+@router.get("/trace")
+def trace_get(after: int = 0, kind: str | None = None, level: str | None = None, q: str | None = None,
+              limit: int = Query(300, ge=1, le=3000)) -> dict:
+    return {**trace.STATE, **trace.stats(),
+            "events": trace.events(after=after, kind=kind, level=level, q=q, limit=limit)}
+
+
+@router.put("/trace")
+def trace_put(body: TraceIn) -> dict:
+    state = trace.configure(**body.model_dump())
+    db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('trace', %s, now()) "
+               "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (db.json(state),))
+    return {**state, **trace.stats()}
+
+
+@router.delete("/trace")
+def trace_clear() -> dict:
+    trace.clear()
+    return {**trace.STATE, **trace.stats()}

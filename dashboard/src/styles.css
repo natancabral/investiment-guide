@@ -128,6 +128,46 @@ label.f textarea { min-width:280px; font:inherit; font-weight:400; padding:8px; 
 .card label.f { margin-bottom:8px; }
 .card .row { margin-bottom:8px; }
 
+/* trace */
+.switch { display:inline-flex; align-items:center; gap:8px; cursor:pointer; }
+.switch input { width:16px; height:16px; }
+.trace-stats { margin-bottom:12px; }
+.trace-tools input[type="search"] { flex:1; min-width:220px; }
+table.trace { font-size:13px; }
+table.trace tbody tr:not(.trace-open) { cursor:pointer; }
+table.trace td.mono, .trace-detail code, .trace-detail pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; }
+table.trace td.mono { white-space:nowrap; color:var(--mute); }
+table.trace .num { text-align:right; white-space:nowrap; }
+.trace-sum { word-break:break-all; }
+table.trace tr.lvl-error > td:first-child { box-shadow:inset 3px 0 var(--bad); }
+table.trace tr.lvl-warn > td:first-child { box-shadow:inset 3px 0 var(--warn); }
+table.trace tr.open > td { background:var(--accent-soft); }
+.trace-open > td { background:var(--soft); }
+.trace-detail { display:grid; gap:6px; }
+.trace-detail .kv code { word-break:break-all; text-align:right; }
+.trace-detail h5 { margin:8px 0 4px; font-size:12px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
+.trace-detail pre { margin:0; padding:10px; background:var(--card); border:1px solid var(--line); border-radius:8px; max-height:320px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+.kind-entrada { color:var(--accent-ink); } .kind-saida { color:var(--cyan); } .kind-job { color:var(--good); } .kind-config { color:var(--warn); }
+
+/* carregamento: skeleton e indicador de atualização */
+.sk { display:block; max-width:100%; background:linear-gradient(90deg, var(--soft) 25%, color-mix(in srgb, var(--soft) 55%, var(--card)) 45%, var(--soft) 65%); background-size:300% 100%; animation:sk-shine 1.4s ease-in-out infinite; }
+.sk-stack { display:flex; flex-direction:column; gap:8px; }
+.sk-table tbody tr:hover > td { background:none; }
+.sk-table td { padding:11px 12px; }
+@keyframes sk-shine { from { background-position:100% 0; } to { background-position:0 0; } }
+.activity { position:absolute; left:0; right:0; bottom:-1px; height:2px; overflow:hidden; pointer-events:none; opacity:0; transition:opacity .25s; }
+.activity.on { opacity:1; }
+.activity::before { content:""; position:absolute; inset:0 auto 0 0; width:35%; background:linear-gradient(90deg, transparent, var(--accent), var(--cyan), transparent); animation:activity 1.1s ease-in-out infinite; }
+@keyframes activity { from { transform:translateX(-100%); } to { transform:translateX(290%); } }
+.syncing { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:99px; font-size:12px; font-weight:600; color:var(--accent-ink); background:var(--accent-soft); white-space:nowrap; }
+.spin { width:10px; height:10px; border-radius:99px; border:2px solid currentColor; border-right-color:transparent; animation:spin .8s linear infinite; flex:none; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.refreshing { opacity:.6; transition:opacity .2s; }
+@media (prefers-reduced-motion: reduce) {
+  .sk, .activity::before, .spin { animation:none; }
+  .activity.on::before { width:100%; opacity:.6; }
+}
+
 /* Lista simples (resultado da lista do YouTube em Configurações) */
 ul.plain { list-style:none; padding:0; margin:10px 0; display:grid; gap:6px; font-size:13px; }
 ul.plain code { font-size:12px; color:var(--mute); margin-right:6px; word-break:break-all; }

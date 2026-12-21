@@ -3,8 +3,10 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, type RunRow } from "../api";
 import { errorText, KeyField, useConfig, useSave } from "../components/settings";
+import Trace from "../components/Trace";
 import YoutubeList from "../components/YoutubeList";
 import Ai from "./Ai";
+import { SkTable } from "../components/Skeleton";
 
 function Data() {
   const cfg = useConfig();
@@ -37,14 +39,15 @@ function Runs() {
     <>
       <h3>Execuções recentes</h3>
       {runs.data?.some((r) => r.status === "error") && <p className="err">Há jobs com erro. Veja a coluna Mensagem.</p>}
+      {runs.isLoading ? <SkTable head={["Serviço", "Job", "Início", "Status", "Itens", "Mensagem"]} rows={8} label="Carregando execuções…" /> :
       <table><thead><tr><th>Serviço</th><th>Job</th><th>Início</th><th>Status</th><th>Itens</th><th>Mensagem</th></tr></thead>
-        <tbody>{runs.data?.map((r) => <tr key={r.id}><td>{r.service}</td><td>{r.job}</td><td>{new Date(r.started_at).toLocaleString("pt-BR")}</td><td className={r.status}>{r.status}</td><td>{r.items}</td><td className="muted">{r.message}</td></tr>)}</tbody></table>
+        <tbody>{runs.data?.map((r) => <tr key={r.id}><td>{r.service}</td><td>{r.job}</td><td>{new Date(r.started_at).toLocaleString("pt-BR")}</td><td className={r.status}>{r.status}</td><td>{r.items}</td><td className="muted">{r.message}</td></tr>)}</tbody></table>}
     </>
   );
 }
 
 const TABS = [["dados", "Dados e coleta", Data], ["youtube", "Canais e vídeos", YoutubeList], ["ia", "IA", Ai],
-  ["execucoes", "Execuções", Runs]] as const;
+  ["execucoes", "Execuções", Runs], ["trace", "Trace", Trace]] as const;
 
 export default function Config() {
   // A aba fica na URL (?aba=ia) para dar para linkar direto, como o antigo /ia.

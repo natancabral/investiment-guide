@@ -8,6 +8,14 @@
 
 Plataforma local de acompanhamento de investimentos (análise **educacional**, sem envio de ordens).
 
+<p align="center">
+  <img src="docs/images/inicio.webp" alt="Tela Início: índices, maiores altas e baixas do dia e gráfico do Ibovespa" width="900">
+</p>
+
+<p align="center">
+  <img src="docs/images/planejar.webp" alt="Tela Planejar: divisão da carteira por tipo de investimento e o que comprar hoje" width="900">
+</p>
+
 ## Instalar e rodar
 
 Baixe o projeto e abra o arquivo do seu sistema:

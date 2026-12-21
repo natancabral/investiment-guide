@@ -1,7 +1,7 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api";
+import { ActivityBar, RunningContext, SyncBadge, useServerEvents } from "./components/Activity";
 import ActionPlan from "./pages/ActionPlan";
 import Config from "./pages/Config";
 import Crypto from "./pages/Crypto";
@@ -38,19 +38,13 @@ function Menu({ label, items }: { label: string; items: Entry[] }) {
 }
 
 export default function App() {
-  const qc = useQueryClient();
   const theme = useTheme();
   const health = useQuery({ queryKey: ["health"], queryFn: () => api<{ disclaimer: string }>("/health"), refetchInterval: 60_000 });
-
-  // O servidor avisa (SSE) quando um job termina: recarrega os dados sem esperar o intervalo.
-  useEffect(() => {
-    const es = new EventSource("/api/events");
-    es.addEventListener("run", () => qc.invalidateQueries());
-    return () => es.close();
-  }, [qc]);
+  // O servidor avisa (SSE) quais jobs rodam e quando terminam: recarrega os dados sem esperar o intervalo.
+  const running = useServerEvents();
 
   return (
-    <>
+    <RunningContext.Provider value={running}>
       <header className="top">
         <div className="top-in">
           <Link className="logo" to="/">
@@ -65,8 +59,10 @@ export default function App() {
             <NavLink to="/email">E-mail</NavLink>
             <NavLink to="/config">Configurações</NavLink>
           </nav>
+          <SyncBadge running={running} />
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}>{theme === "dark" ? "☀" : "☾"}</button>
         </div>
+        <ActivityBar running={running} />
       </header>
       <main>
         {health.isError && <p className="err">API fora do ar. Rode <code>analyzer serve</code> na pasta analyzer.</p>}
@@ -88,6 +84,6 @@ export default function App() {
         </Routes>
         <div className="disclaimer">{health.data?.disclaimer ?? "Análise educacional, não é recomendação de investimento."} A plataforma não envia ordens.</div>
       </main>
-    </>
+    </RunningContext.Provider>
   );
 }

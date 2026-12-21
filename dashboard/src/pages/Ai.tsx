@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api";
 import { errorText, KeyField, useConfig, useSave } from "../components/settings";
+import { Sk, SkText } from "../components/Skeleton";
 
 type Provider = "ollama" | "claude" | "openai" | "openrouter";
 type Task = "news" | "digest";
@@ -45,7 +46,7 @@ function Priority({ status }: { status?: Status }) {
   const [draft, setDraft] = useState<Record<Task, Provider[]> | null>(null);
   const save = useSave("/config", () => setDraft(null));
   const order = draft ?? saved;
-  if (!order) return <p className="muted">Carregando a prioridade… Se não aparecer, reinicie o serviço de análise.</p>;
+  if (!order) return <div className="card"><SkText lines={3} label="Carregando a prioridade… Se não aparecer, reinicie o serviço de análise." /><div className="row" style={{ marginTop: 12 }}><Sk w={160} h={30} r={9} /><Sk w={160} h={30} r={9} /><Sk w={160} h={30} r={9} /></div></div>;
 
   // Escolher numa posição tira a IA das outras; "nenhuma" sobe as reservas seguintes.
   const pick = (task: Task, i: number, id: Provider | "") => {
@@ -104,7 +105,7 @@ export default function Ai() {
           <section className="card" key={c.id} aria-label={c.name}>
             <div className="card-head">
               <div><b>{c.name}</b><div className="muted small">{c.company}</div></div>
-              <span className={`pill ${llm.data?.[c.id]?.available ? "ok" : "neutro"}`}>{!llm.data ? "verificando" : llm.data[c.id]?.available ? "disponível" : "indisponível"}</span>
+              <span className={`pill ${llm.data?.[c.id]?.available ? "ok" : "neutro"}`}>{!llm.data ? <><span className="spin" aria-hidden="true" style={{ display: "inline-block", marginRight: 6, verticalAlign: -1 }} />verificando</> : llm.data[c.id]?.available ? "disponível" : "indisponível"}</span>
             </div>
             {c.key && <KeyField name={c.key} label="Chave da API" site={c.site} />}
             <ModelField provider={c.id} />
