@@ -5,27 +5,59 @@
 # Novas instituições sugeridas pela IA aparecem na tela para você aprovar; aprovadas não precisam vir para cá.
 #
 # kind: banco | corretora | gestora | plataforma
+# cnpj: raiz do CNPJ (8 dígitos) no Banco Central. O job `fees` usa para ler do IF.data o ativo total,
+# o patrimônio líquido, os clientes com crédito e o início de atividade (valores do conglomerado prudencial).
+# Rico e Clear são marcas da XP (mesmo CNPJ). Sem cnpj: instituição fora do IF.data (ex.: previdência, SUSEP).
 
 institutions:
-  - {slug: nubank, name: Nubank (NuInvest), kind: banco, site: nubank.com.br,
+  - {slug: nubank, cnpj: "62169875", name: Nubank (NuInvest), kind: banco, site: nubank.com.br,
      fees_url: https://nubank.com.br/sobre-investimentos/taxas-e-precos}
-  - {slug: inter, name: Inter, kind: banco, site: inter.co}
-  - {slug: itau, name: Itaú (íon), kind: banco, site: itau.com.br,
+  - {slug: inter, cnpj: "00416968", name: Inter, kind: banco, site: inter.co}
+  - {slug: itau, cnpj: "60701190", name: Itaú (íon), kind: banco, site: itau.com.br,
      fees_url: https://itau.com.br/investimentos/tipos-de-investimentos/custos-operacionais}
-  - {slug: caixa, name: Caixa, kind: banco, site: caixa.gov.br,
+  - {slug: caixa, cnpj: "00360305", name: Caixa, kind: banco, site: caixa.gov.br,
      fees_url: https://www.caixa.gov.br/voce/poupanca-e-investimentos/acoes-online/custos-operacionais/}
-  - {slug: bb, name: Banco do Brasil, kind: banco, site: bb.com.br}
-  - {slug: c6, name: C6 Bank, kind: banco, site: c6bank.com.br}
-  - {slug: btg, name: BTG Pactual, kind: banco, site: btgpactual.com}
-  - {slug: xp, name: XP Investimentos, kind: corretora, site: xpi.com.br,
+  - {slug: bb, cnpj: "00000000", name: Banco do Brasil, kind: banco, site: bb.com.br}
+  - {slug: c6, cnpj: "31872495", name: C6 Bank, kind: banco, site: c6bank.com.br}
+  - {slug: btg, cnpj: "30306294", name: BTG Pactual, kind: banco, site: btgpactual.com}
+  - {slug: xp, cnpj: "02332886", name: XP Investimentos, kind: corretora, site: xpi.com.br,
      fees_url: https://www.xpi.com.br/custos-operacionais}
-  - {slug: rico, name: Rico, kind: corretora, site: rico.com.vc,
+  - {slug: rico, cnpj: "02332886", name: Rico, kind: corretora, site: rico.com.vc,
      fees_url: https://riconnect.rico.com.vc/taxa-de-corretagem}
-  - {slug: clear, name: Clear, kind: corretora, site: clear.com.br}
-  - {slug: agora, name: Ágora (Bradesco), kind: corretora, site: agorainvestimentos.com.br}
+  - {slug: clear, cnpj: "02332886", name: Clear, kind: corretora, site: clear.com.br}
+  - {slug: agora, cnpj: "74014747", name: Ágora (Bradesco), kind: corretora, site: agorainvestimentos.com.br}
   - {slug: toro, name: Toro (Santander), kind: corretora, site: toroinvestimentos.com.br}
-  - {slug: genial, name: Genial Investimentos, kind: corretora, site: genialinvestimentos.com.br}
-  - {slug: avenue, name: Avenue (exterior), kind: corretora, site: avenue.us}
-  - {slug: warren, name: Warren, kind: gestora, site: warren.com.br}
+  - {slug: genial, cnpj: "27652684", name: Genial Investimentos, kind: corretora, site: genialinvestimentos.com.br}
+  - {slug: avenue, cnpj: "61384004", name: Avenue (exterior), kind: corretora, site: avenue.us}
+  - {slug: warren, cnpj: "92875780", name: Warren, kind: gestora, site: warren.com.br}
   - {slug: tesouro-direto, name: Tesouro Direto (B3), kind: plataforma, site: tesourodireto.com.br,
      fees_url: https://www.b3.com.br/pt_br/produtos-e-servicos/tarifas/tarifas-de-tesouro-direto/}
+  # Bancos grandes e cooperativas
+  - {slug: bradesco, cnpj: "60746948", name: Bradesco, kind: banco, site: bradesco.com.br}
+  - {slug: santander, cnpj: "90400888", name: Santander, kind: banco, site: santander.com.br}
+  - {slug: safra, cnpj: "58160789", name: Safra, kind: banco, site: safra.com.br}
+  - {slug: banrisul, cnpj: "92702067", name: Banrisul, kind: banco, site: banrisul.com.br}
+  - {slug: sicredi, cnpj: "01181521", name: Sicredi, kind: banco, site: sicredi.com.br}
+  - {slug: sicoob, cnpj: "02038232", name: Sicoob, kind: banco, site: sicoob.com.br}
+  - {slug: bv, cnpj: "59588111", name: Banco BV, kind: banco, site: bv.com.br}
+  # Bancos médios (CDBs com taxas mais altas)
+  - {slug: daycoval, cnpj: "62232889", name: Daycoval, kind: banco, site: daycoval.com.br}
+  - {slug: sofisa, cnpj: "60889128", name: Sofisa Direto, kind: banco, site: sofisadireto.com.br}
+  - {slug: pan, cnpj: "59285411", name: Banco Pan, kind: banco, site: bancopan.com.br}
+  # Bancos digitais e carteiras
+  - {slug: mercado-pago, cnpj: "10573521", name: Mercado Pago, kind: plataforma, site: mercadopago.com.br}
+  - {slug: pagbank, cnpj: "08561701", name: PagBank, kind: banco, site: pagbank.com.br}
+  - {slug: picpay, cnpj: "09516419", name: PicPay, kind: banco, site: picpay.com}
+  - {slug: neon, cnpj: "20855875", name: Neon, kind: banco, site: neon.com.br}
+  # Corretoras
+  - {slug: guide, name: Guide Investimentos, kind: corretora, site: guide.com.br}
+  - {slug: ativa, cnpj: "33775974", name: Ativa Investimentos, kind: corretora, site: ativainvestimentos.com.br}
+  - {slug: mirae, cnpj: "12392983", name: Mirae Asset, kind: corretora, site: miraeasset.com.br}
+  - {slug: orama, name: Órama, kind: corretora, site: orama.com.br}
+  - {slug: nova-futura, cnpj: "04257795", name: Nova Futura, kind: corretora, site: novafutura.com.br}
+  - {slug: terra, cnpj: "03751794", name: Terra Investimentos, kind: corretora, site: terrainvestimentos.com.br}
+  - {slug: necton, name: Necton, kind: corretora, site: necton.com.br}
+  - {slug: nomad, name: Nomad (exterior), kind: corretora, site: nomadglobal.com}
+  # Previdência e cripto
+  - {slug: brasilprev, name: Brasilprev, kind: gestora, site: brasilprev.com.br}
+  - {slug: mercado-bitcoin, cnpj: "16683062", name: Mercado Bitcoin, kind: plataforma, site: mercadobitcoin.com.br}

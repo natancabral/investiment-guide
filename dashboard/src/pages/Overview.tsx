@@ -3,6 +3,8 @@ import { api, num, pct, post } from "../api";
 import IndexChart from "../components/IndexChart";
 import Institutions from "../components/Institutions";
 import Movers from "../components/Movers";
+import { useRunning } from "../components/Activity";
+import { Sk, SkCards, SkChart, SkChips, SkPage, SkText } from "../components/Skeleton";
 
 const MARKET_NAMES: Record<string, string> = { IBOV: "Ibovespa", USDBRL: "Dólar", SP500: "S&P 500", BTCUSDT: "Bitcoin (US$)", ETHUSDT: "Ethereum (US$)" };
 export default function Overview() {
@@ -10,7 +12,15 @@ export default function Overview() {
   const { data } = useQuery({ queryKey: ["overview"], queryFn: () => api<any>("/overview"), refetchInterval: 60_000 });
   const digest = useQuery({ queryKey: ["digest"], queryFn: () => api<any>("/digest/latest") });
   const run = useMutation({ mutationFn: () => post("/run/cycle"), onSuccess: () => setTimeout(() => qc.invalidateQueries(), 3000) });
-  if (!data) return <p>Carregando…</p>;
+  const busy = useRunning().length > 0;
+  if (!data) return (
+    <SkPage>
+      <SkChips />
+      <h3>Cotações do dia</h3><SkCards n={4} />
+      <h3>Ibovespa</h3><SkChart h={240} />
+      <h3>Juros, inflação e câmbio</h3><SkCards n={7} />
+    </SkPage>
+  );
   const m = data.macro ?? {};
   const bond = (name: string) => data.bonds.find((b: any) => b.bond === name);
   const cards: [string, string, string?][] = [
@@ -29,7 +39,7 @@ export default function Overview() {
           <h2>Início</h2>
           {data.last_run && <span className="muted">Último job: {data.last_run.job} ({data.last_run.status}) em {new Date(data.last_run.started_at).toLocaleString("pt-BR")}</span>}
         </div>
-        <button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? "Iniciando…" : "Atualizar agora"}</button>
+        <button onClick={() => run.mutate()} disabled={run.isPending || busy}>{run.isPending ? "Iniciando…" : busy ? <><span className="spin" aria-hidden="true" /> Atualizando…</> : "Atualizar agora"}</button>
       </div>
       <div className="chips">
         {data.markets.map((x: any) => (
@@ -39,8 +49,6 @@ export default function Overview() {
           </div>
         ))}
       </div>
-      <h3>Bancos, corretoras e gestoras: taxas</h3>
-      <Institutions />
       <h3>Cotações do dia</h3>
       <Movers />
       <h3>Ibovespa</h3>
@@ -52,7 +60,9 @@ export default function Overview() {
       {data.focus?.length > 0 && (<><h3>Expectativas do mercado (Focus)</h3><div className="grid">{data.focus.map((f: any) => <div className="card" key={f.indicador + f.ano}><div className="k">{f.indicador} {f.ano}</div><div className="v">{num(f.mediana)}%</div><div className="d">mediana em {f.data}</div></div>)}</div></>)}
       {data.copom?.length > 0 && (<><h3>Últimos comunicados do Copom</h3><ul>{data.copom.map((c: any) => <li key={c.nro_reuniao}>{c.dataReferencia}: {c.titulo}</li>)}</ul></>)}
       <h3>Resumo diário</h3>
-      {digest.data ? <div className="card" style={{ whiteSpace: "pre-wrap" }}>{digest.data.content}<div className="d muted">{digest.data.provider} · {digest.data.model} · {new Date(digest.data.created_at).toLocaleString("pt-BR")}</div></div> : <p className="muted">Ainda não gerado. O resumo é criado todo dia às 07:00.</p>}
+      {digest.isLoading ? <div className="card"><SkText lines={4} label="Carregando resumo…" /><Sk w={160} h={9} style={{ marginTop: 10 }} /></div> : digest.data ? <div className="card" style={{ whiteSpace: "pre-wrap" }}>{digest.data.content}<div className="d muted">{digest.data.provider} · {digest.data.model} · {new Date(digest.data.created_at).toLocaleString("pt-BR")}</div></div> : <p className="muted">Ainda não gerado. O resumo é criado todo dia às 07:00.</p>}
+      <h3>Bancos, corretoras e gestoras: taxas e porte</h3>
+      <Institutions />
     </>
   );
 }

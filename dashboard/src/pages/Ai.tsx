@@ -97,7 +97,6 @@ export default function Ai() {
   const llm = useQuery({ queryKey: ["llm"], queryFn: () => api<Status>("/llm/status") });
   return (
     <>
-      <h2>Inteligência artificial</h2>
       <Priority status={llm.data} />
       <h3>Empresas, chaves e modelos</h3>
       <div className="two">

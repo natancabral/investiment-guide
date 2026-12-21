@@ -2,6 +2,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, CLASS_NAMES, num, pct, type Signal } from "../api";
 import Avatar from "./Avatar";
+import { SkMovers } from "./Skeleton";
 
 interface Mover { symbol: string; kind: string; close: number; change: number }
 
@@ -17,7 +18,7 @@ export default function Movers() {
     const [prev, close] = closes.slice(-2);
     return [{ symbol: s.symbol, kind: s.asset_class, close, change: close / prev - 1 }];
   });
-  if (sig.isLoading || quotes.some((q) => q.isLoading)) return <p className="muted">Carregando cotações…</p>;
+  if (sig.isLoading || quotes.some((q) => q.isLoading)) return <SkMovers />;
   if (movers.length === 0) return <p className="muted">Sem cotações ainda. Use “Atualizar agora”.</p>;
 
   const sorted = [...movers].sort((a, b) => b.change - a.change);

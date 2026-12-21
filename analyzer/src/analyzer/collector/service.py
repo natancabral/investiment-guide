@@ -15,6 +15,7 @@ import httpx
 import yaml
 
 from analyzer import db
+from analyzer.collector import youtube_list
 from analyzer.collector.feeds import FeedItem, canonical, extract_article, parse_copom, parse_feed, url_hash
 from analyzer.config import CONFIG_DIR
 from analyzer.nlp.pipeline import sync_sources
@@ -118,6 +119,16 @@ def _collect_source(http: Fetcher, source: dict, block: dict) -> int:
     return inserted
 
 
+def _store_manual_videos() -> int:
+    """Vídeos avulsos da tela Configurações: entram na fila uma vez (o url_hash evita repetir)."""
+    inserted = 0
+    for v in youtube_list.manual_videos():
+        url = canonical(f"https://www.youtube.com/watch?v={v['id']}")
+        item = FeedItem(v.get("title") or url, url, None, v.get("author"), None, video=True)
+        inserted += _store(youtube_list.MANUAL_SLUG, item, url, None)
+    return inserted
+
+
 def collect_all() -> int:
     """Devolve quantos itens novos gravou, ou -1 se já havia uma coleta rodando."""
     if not _running.acquire(blocking=False):
@@ -128,7 +139,8 @@ def collect_all() -> int:
         sync_sources()
         http, errors = Fetcher(), 0
         with db.track("collect") as run, http.client:
-            for s in cfg["sources"]:
+            run.add(_store_manual_videos())
+            for s in [*cfg["sources"], *youtube_list.user_sources()]:
                 if not s.get("enabled", True) or not s.get("feed_url") or s["kind"] == "html":
                     continue
                 try:

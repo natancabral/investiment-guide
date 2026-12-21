@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type NewsItem } from "../api";
 import Zone from "../components/Zone";
+import { SkNews, SkTable } from "../components/Skeleton";
 
 export default function News() {
   const [kind, setKind] = useState("");
@@ -13,7 +14,7 @@ export default function News() {
   if (category) qs.set("category", category);
   if (preferred) qs.set("preferred", "true");
   if (ticker) qs.set("ticker", ticker);
-  const news = useQuery({ queryKey: ["news", qs.toString()], queryFn: () => api<NewsItem[]>(`/news?${qs}`) });
+  const news = useQuery({ queryKey: ["news", qs.toString()], queryFn: () => api<NewsItem[]>(`/news?${qs}`), placeholderData: keepPreviousData });
   const sent = useQuery({ queryKey: ["news-sentiment"], queryFn: () => api<any[]>("/news/sentiment") });
   return (
     <>
@@ -25,10 +26,13 @@ export default function News() {
         <label><input type="checkbox" checked={preferred} onChange={(e) => setPreferred(e.target.checked)} /> só preferidos</label>
         <input placeholder="Ticker (ex.: PETR4)" value={ticker} onChange={(e) => setTicker(e.target.value)} style={{ width: 150 }} />
       </div>
+      {sent.isLoading && <div style={{ marginBottom: 16 }}><SkTable head={["Fonte (14 dias)", "Itens analisados", "Sentimento médio"]} rows={4} /></div>}
       {sent.data && sent.data.length > 0 && (
         <table style={{ marginBottom: 16 }}><thead><tr><th>Fonte (14 dias)</th><th>Itens analisados</th><th>Sentimento médio</th></tr></thead>
           <tbody>{sent.data.map((s) => <tr key={s.source}><td>{s.preferred ? "★ " : ""}{s.source}</td><td>{s.n}</td><td className={s.avg_sentiment > 0.15 ? "positivo" : s.avg_sentiment < -0.15 ? "negativo" : "neutro"}>{s.avg_sentiment?.toFixed(2)}</td></tr>)}</tbody></table>
       )}
+      {news.isLoading && <SkNews />}
+      <div className={news.isPlaceholderData ? "refreshing" : undefined}>
       {news.data?.map((n) => (
         <div className="news" key={n.id}>
           <h4>{n.url.startsWith("http") ? <a href={n.url} target="_blank" rel="noreferrer">{n.kind === "video" ? "▶ " : ""}{n.title}</a> : n.title}</h4>
@@ -39,6 +43,7 @@ export default function News() {
           <div>{n.tickers.map((t) => <span className="tag" key={t}>{t}</span>)}{n.model && <span className="muted"> {n.provider}:{n.model}</span>}</div>
         </div>
       ))}
+      </div>
       {news.data?.length === 0 && <p className="muted">Nada ainda. O coletor Java grava aqui a cada ciclo.</p>}
     </>
   );

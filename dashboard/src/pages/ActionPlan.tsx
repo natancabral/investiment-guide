@@ -4,6 +4,7 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 import { brl, pct, post } from "../api";
 import EvaluateStocks from "../components/EvaluateStocks";
 import BuyTable, { type Item } from "../components/BuyTable";
+import { FEE, PRODUCT } from "../components/Institutions";
 import TaxInfo from "../components/TaxInfo";
 import { incomeFor } from "../income";
 
@@ -16,6 +17,12 @@ interface Plan {
   rates: Record<string, [number, number, number]>;
   history: Record<string, Hist>;
   pgbl: { limit_year: number; refund_year: number } | null;
+  where: {
+    products: string[]; with_fees: number; total: number;
+    ranking: { slug: string; name: string; kind: string; site: string; fees_url: string | null; paid: number; covered: number;
+      missing: string[]; total_assets: number | null; bc_since: string | null;
+      fees: { product: string; fee_type: string; value_text: string; is_free: boolean }[] }[];
+  };
   diversification: { label: string; target: number; current: number | null; action: string | null }[];
 }
 
@@ -105,6 +112,23 @@ export default function ActionPlan() {
         {p.monthly.length > 0 && <><h3>O que comprar a cada mês</h3><BuyTable items={p.monthly} /></>}
         <p className="muted">Preços de fechamento até {p.price_date ?? "—"}; confira na corretora antes de comprar. Para menos de 100 ações, use o mercado fracionário (código com F no final). Ações e FIIs saem só da sua lista acompanhada, ordenados pelo sinal de preço. Na análise, "inflação subir" usa 10% ao ano e "deflação" usa -1% ao ano, como exemplos; a coluna "É bom?" segue regras fixas, para estudo, e não é recomendação.</p>
         {[...p.today, ...p.monthly].some((i) => incomeFor(i.asset_class, i.name).pays) && <p className="muted"><b>Rendimentos:</b> os itens marcados "paga" depositam dinheiro na sua conta da corretora. Ele não volta sozinho para o investimento: junte ao aporte do mês seguinte e siga os percentuais acima. Os marcados "reinveste sozinho" já acumulam dentro do ativo.</p>}
+
+        <h3>Onde comprar: taxas nos produtos do seu plano</h3>
+        <p className="muted">Seu plano usa {p.where.products.map((x) => PRODUCT[x] ?? x).join(", ")}. A lista cruza esses produtos com as taxas de corretagem e custódia já salvas na tela Início ({p.where.with_fees} de {p.where.total} instituições têm taxa lida para algum deles): primeiro quem publica taxa para mais produtos do plano, depois quem cobra menos; no empate, a de maior ativo total no Banco Central.</p>
+        {p.where.ranking.length === 0 ? <p className="muted">Ainda não há taxas lidas para esses produtos. Use “Atualizar taxas” na tela Início.</p> : (
+          <table><thead><tr><th>#</th><th>Instituição</th><th>Taxas nos produtos do plano</th><th>Sem taxa publicada</th><th>Ativo total</th></tr></thead>
+            <tbody>{p.where.ranking.map((r, n) => (
+              <tr key={r.slug}>
+                <td className="muted small">{n + 1}</td>
+                <td style={{ minWidth: 150 }}><a href={`https://${r.site}`} target="_blank" rel="noreferrer"><b>{r.name}</b></a>
+                  <div className="muted small">{r.paid === 0 ? "nenhuma cobrada" : `${r.paid} cobrada${r.paid > 1 ? "s" : ""}`}{r.fees_url && <> · <a href={r.fees_url} target="_blank" rel="noreferrer">fonte</a></>}</div></td>
+                <td><div className="pills">{r.fees.map((f) => <span key={f.product + f.fee_type} className={`tag ${f.is_free ? "ok" : ""}`}>{PRODUCT[f.product] ?? f.product} · {FEE[f.fee_type] ?? f.fee_type}: {f.value_text}</span>)}</div></td>
+                <td className="muted small">{r.missing.length ? r.missing.map((x) => PRODUCT[x] ?? x).join(", ") : "—"}</td>
+                <td className="num" style={{ whiteSpace: "nowrap" }}>{r.total_assets == null ? "—" : r.total_assets >= 1e12 ? `R$ ${(r.total_assets / 1e12).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} tri` : `R$ ${Math.round(r.total_assets / 1e9).toLocaleString("pt-BR")} bi`}</td>
+              </tr>
+            ))}</tbody></table>
+        )}
+        <p className="muted">“Sem taxa publicada” quer dizer que a página lida não citou o valor, não que a instituição não oferece o produto. Taxas como cada uma publica, sem impostos nem taxas da B3 que ela não cite. Comparativo educacional, não é recomendação; confira na fonte antes de abrir conta.</p>
 
         <h3>Projeção ano a ano</h3>
         <div className="chartbox" style={{ height: 300 }}><ResponsiveContainer><LineChart data={p.projection}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="year" tickFormatter={(y) => `ano ${y}`} /><YAxis width={100} tickFormatter={(v) => brl(v)} /><Tooltip formatter={(v) => brl(Number(v))} labelFormatter={(y) => `ano ${y}`} /><Legend />

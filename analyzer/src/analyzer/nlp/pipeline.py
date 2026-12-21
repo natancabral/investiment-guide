@@ -17,14 +17,21 @@ MAX_ATTEMPTS = 3  # falhas passageiras (403 do YouTube, IA fora do ar) voltam pa
 
 
 def sync_sources() -> None:
-    """Garante que as fontes do YAML existem na tabela (usado pela coleta e pela leitura)."""
+    """Garante que as fontes do YAML e da tela Configurações existem na tabela (usado pela coleta e pela leitura)."""
+    from analyzer.collector.youtube_list import user_sources
+
+    extra = user_sources()
     rows = [(s["slug"], s["name"], s["kind"], s["url"], s.get("feed_url"), s["category"],
-             bool(s.get("preferred", False)), bool(s.get("enabled", True))) for s in sources_config()["sources"]]
+             bool(s.get("preferred", False)), bool(s.get("enabled", True)))
+            for s in [*sources_config()["sources"], *extra]]
     db.execute_many(
         "INSERT INTO sources (slug, name, kind, url, feed_url, category, preferred, enabled) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, "
         "kind = EXCLUDED.kind, url = EXCLUDED.url, feed_url = EXCLUDED.feed_url, category = EXCLUDED.category, "
         "preferred = EXCLUDED.preferred, enabled = EXCLUDED.enabled, updated_at = now()", rows)
+    # Canal tirado da lista: para de ser coletado; os vídeos já analisados continuam.
+    db.execute("UPDATE sources SET enabled = false, updated_at = now() WHERE slug LIKE 'yt-%%' AND enabled "
+               "AND NOT slug = ANY(%s)", ([s["slug"] for s in extra],))
 
 
 def _body(article: dict) -> str | None:

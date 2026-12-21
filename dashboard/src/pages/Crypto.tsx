@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, brl, num, type Signal } from "../api";
 import PriceChart from "../components/PriceChart";
 import Zone from "../components/Zone";
+import { Sk, SkChart, SkText } from "../components/Skeleton";
 
 const MULT: Record<string, number> = { barato: 1.5, neutro: 1, caro: 0.5 };
 
@@ -18,8 +19,8 @@ export default function Crypto() {
       <h2>Cripto</h2>
       <p className="sub">Réguas de preço do BTC e do ETH (média de 200 semanas, Mayer Multiple, RSI semanal, Fear & Greed). Não é previsão: a calculadora só mostra a regra de DCA da plataforma.</p>
       <div className="row">{["BTCUSDT", "ETHUSDT"].map((s) => <button key={s} className={s === symbol ? "" : "sec"} onClick={() => setSymbol(s)}>{s}</button>)}</div>
-      <div className="chartbox">{quotes.data && <PriceChart data={quotes.data} />}</div>
-      {cur ? (
+      <div className="chartbox">{quotes.isLoading ? <SkChart h={220} bare /> : quotes.data && <PriceChart data={quotes.data} />}</div>
+      {sig.isLoading ? <div className="card"><SkText lines={2} label="Carregando sinal…" /><Sk w={220} h={34} style={{ marginTop: 12 }} /></div> : cur ? (
         <div className="card">
           <p><Zone zone={cur.zone} score={cur.score} /> {cur.explanation}</p>
           <div className="row"><label className="f">Aporte padrão mensal (R$)<input type="number" min={0} value={base} onChange={(e) => setBase(+e.target.value)} /></label>

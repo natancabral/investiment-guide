@@ -70,3 +70,34 @@ def test_one_stock_per_sector_and_expensive_last():
               {"symbol": "C", "score": 70, "zone": "caro", "sector": "y"},
               {"symbol": "D", "score": 10, "zone": "neutro", "sector": "z"}]
     assert [s["symbol"] for s in ap.pick_assets(stocks, 2)] == ["A", "D"]
+
+
+def _inst(slug, fees, assets=None):
+    return {"slug": slug, "name": slug.title(), "kind": "corretora", "site": f"{slug}.com.br", "fees_url": None,
+            "total_assets": assets, "bc_since": None,
+            "fees": [{"product": p, "fee_type": t, "value_text": "Isento" if free else "R$ 5", "is_free": free}
+                     for p, t, free in fees]}
+
+
+def test_where_to_invest_ranks_by_plan_fees():
+    a = ap.Answers("moderado", horizon_years=10, exterior="nao")
+    w = ap.allocation(a)
+    assert ap.plan_products(a, w) == ["acoes", "etfs", "fiis", "tesouro"]
+    insts = [
+        _inst("cara", [("acoes", "corretagem", False), ("fiis", "corretagem", False), ("tesouro", "custodia", True)]),
+        _inst("gratis", [("acoes", "corretagem", True), ("fiis", "corretagem", True), ("tesouro", "custodia", True)]),
+        _inst("grande", [("acoes", "corretagem", True), ("fiis", "corretagem", True), ("tesouro", "custodia", True)], 1e12),
+        _inst("so-cripto", [("cripto", "corretagem", True)]),
+        _inst("pouca", [("acoes", "corretagem", True)]),
+    ]
+    out = ap.where_to_invest(a, w, insts)
+    assert [r["slug"] for r in out["ranking"]] == ["grande", "gratis", "cara", "pouca"]
+    assert out["ranking"][2]["paid"] == 2 and out["ranking"][0]["missing"] == ["etfs"]
+    assert out["with_fees"] == 4 and out["total"] == 5
+
+
+def test_where_to_invest_follows_exterior_choice():
+    a = ap.Answers("arrojado", exterior="bastante", exterior_via="fora", cripto=True)
+    products = ap.plan_products(a, ap.allocation(a))
+    assert "exterior" in products and "cripto" in products
+    assert ap.build(a, MARKET, [])["where"]["ranking"] == []

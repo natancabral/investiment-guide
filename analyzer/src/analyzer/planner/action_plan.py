@@ -321,6 +321,47 @@ def diversification(weights: dict[str, float], share: float, positions: list[dic
     return out
 
 
+# Produtos da tabela de taxas (tela Início) que cada classe do plano usa
+FEE_PRODUCTS = {"reserva": ("tesouro",), "selic": ("tesouro",), "ipca": ("tesouro",), "pre": ("tesouro",),
+                "acoes": ("acoes", "etfs"), "fiis": ("fiis",), "cripto": ("cripto",)}
+COST_TYPES = ("corretagem", "custodia")
+
+
+def plan_products(a: Answers, weights: dict[str, float]) -> list[str]:
+    classes = set(weights) | ({"reserva"} if reserve_share(a) else set())
+    products = {p for c in classes for p in FEE_PRODUCTS.get(c, ())}
+    if "exterior" in classes:
+        products.add("exterior" if a.exterior_via == "fora" else "etfs")
+    return sorted(products)
+
+
+def where_to_invest(a: Answers, weights: dict[str, float], institutions: list[dict], limit: int = 5) -> dict:
+    """Ordena as instituições pelas taxas salvas nos produtos que o plano usa.
+
+    Conta corretagem e custódia desses produtos (e mensalidade da conta). Primeiro quem tem taxa publicada
+    para mais produtos do plano, depois quem cobra menos delas; no empate, a de maior ativo total (Banco Central).
+    """
+    products = plan_products(a, weights)
+    rows = []
+    for i in institutions:
+        fees = [f for f in i.get("fees", []) if (f["product"] in products and f["fee_type"] in COST_TYPES)
+                or (f["product"] == "conta" and f["fee_type"] == "mensalidade")]
+        covered = {f["product"] for f in fees} & set(products)
+        if not covered:
+            continue
+        paid = [f for f in fees if not f["is_free"]]
+        rows.append({
+            "slug": i["slug"], "name": i["name"], "kind": i["kind"], "site": i["site"], "fees_url": i.get("fees_url"),
+            "paid": len(paid), "covered": len(covered), "missing": [p for p in products if p not in covered],
+            "fees": sorted(({k: f[k] for k in ("product", "fee_type", "value_text", "is_free")} for f in fees),
+                           key=lambda f: (f["is_free"], f["product"])),
+            "total_assets": float(i["total_assets"]) if i.get("total_assets") is not None else None,
+            "bc_since": str(i["bc_since"]) if i.get("bc_since") else None,
+        })
+    rows.sort(key=lambda r: (-r["covered"], r["paid"], -(r["total_assets"] or 0), r["name"]))
+    return {"products": products, "ranking": rows[:limit], "with_fees": len(rows), "total": len(institutions)}
+
+
 def build(a: Answers, market: dict, positions: list[dict]) -> dict:
     weights = allocation(a)
     share = reserve_share(a)
@@ -343,6 +384,7 @@ def build(a: Answers, market: dict, positions: list[dict]) -> dict:
         "pgbl": pgbl(a),
         "warnings": warnings(a, weights),
         "diversification": diversification(weights, share, positions),
+        "where": where_to_invest(a, weights, market.get("institutions", [])),
     }
 
 

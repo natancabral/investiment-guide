@@ -127,3 +127,8 @@ label.f textarea { min-width:280px; font:inherit; font-weight:400; padding:8px; 
 .card label.f input, .card label.f select { width:100%; }
 .card label.f { margin-bottom:8px; }
 .card .row { margin-bottom:8px; }
+
+/* Lista simples (resultado da lista do YouTube em Configurações) */
+ul.plain { list-style:none; padding:0; margin:10px 0; display:grid; gap:6px; font-size:13px; }
+ul.plain code { font-size:12px; color:var(--mute); margin-right:6px; word-break:break-all; }
+details summary { cursor:pointer; margin:8px 0; }

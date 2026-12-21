@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, type RunRow } from "../api";
 import { errorText, KeyField, useConfig, useSave } from "../components/settings";
+import YoutubeList from "../components/YoutubeList";
+import Ai from "./Ai";
 
 function Data() {
   const cfg = useConfig();
@@ -40,10 +43,14 @@ function Runs() {
   );
 }
 
-const TABS = [["dados", "Dados e coleta", Data], ["execucoes", "Execuções", Runs]] as const;
+const TABS = [["dados", "Dados e coleta", Data], ["youtube", "Canais e vídeos", YoutubeList], ["ia", "IA", Ai],
+  ["execucoes", "Execuções", Runs]] as const;
 
 export default function Config() {
-  const [tab, setTab] = useState<string>("dados");
+  // A aba fica na URL (?aba=ia) para dar para linkar direto, como o antigo /ia.
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.some(([id]) => id === params.get("aba")) ? params.get("aba")! : "dados";
+  const setTab = (id: string) => setParams(id === "dados" ? {} : { aba: id }, { replace: true });
   const Panel = TABS.find(([id]) => id === tab)![2];
   return (
     <>

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, post, put } from "../api";
+import { useRunning } from "../components/Activity";
+import { Sk, SkPage, SkTable } from "../components/Skeleton";
 
 const split = (text: string) => text.split(/[\s,;]+/).filter(Boolean);
 
@@ -20,7 +22,13 @@ export default function Email() {
   const save = useMutation({ mutationFn: () => put("/email/preferences", { statement_senders: split(statements), newsletter_senders: split(newsletters), send_digest: sendDigest }), onSuccess: refresh });
   const sync = useMutation({ mutationFn: () => post("/run/email"), onSuccess: () => setTimeout(refresh, 8000) });
   const importDoc = useMutation({ mutationFn: (id: number) => post(`/email/documents/${id}/import`), onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ["portfolio"] }); } });
-  if (!data) return <p>Carregando…</p>;
+  const syncing = useRunning(["email"]).length > 0;
+  if (!data) return (
+    <SkPage>
+      <div className="row"><Sk w={300} h={96} r={9} /><Sk w={300} h={96} r={9} /></div>
+      <h3>Anexos encontrados</h3><SkTable head={["Data", "Remetente", "Assunto", "Arquivo", ""]} rows={5} />
+    </SkPage>
+  );
   return (
     <>
       <h2>E-mail</h2>
@@ -33,7 +41,7 @@ export default function Email() {
       <div className="row">
         <label><input type="checkbox" checked={sendDigest} onChange={(e) => setSendDigest(e.target.checked)} /> Enviar o resumo diário para o meu e-mail</label>
         <button onClick={() => save.mutate()} disabled={save.isPending}>Salvar</button>
-        <button onClick={() => sync.mutate()} disabled={sync.isPending || !data.accounts.length}>Buscar agora</button>
+        <button onClick={() => sync.mutate()} disabled={sync.isPending || syncing || !data.accounts.length}>{syncing ? <><span className="spin" aria-hidden="true" /> Buscando…</> : "Buscar agora"}</button>
       </div>
       {importDoc.isError && <p className="err">{(importDoc.error as Error).message}</p>}
       <h3>Anexos encontrados</h3>

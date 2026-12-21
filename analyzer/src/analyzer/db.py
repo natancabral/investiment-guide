@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import logging
+import time
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -12,6 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from analyzer import trace
 from analyzer.config import database_url
 
 log = logging.getLogger(__name__)
@@ -74,13 +76,19 @@ def track(job: str) -> Iterator[Run]:
             "WHERE status = 'running' AND started_at < now() - interval '2 hours'")
     row = fetch_one("INSERT INTO runs (service, job) VALUES ('analyzer', %s) RETURNING id", (job,))
     run.id = row["id"] if row else None
+    started = time.monotonic()
+    trace.record("job", f"{job} começou", job=job, run_id=run.id)
     try:
         yield run
     except Exception as exc:
         log.exception("job %s falhou", job)
         execute("UPDATE runs SET finished_at = now(), status = 'error', items = %s, message = %s WHERE id = %s",
                 (run.items, str(exc)[:2000], run.id))
+        trace.record("job", f"{job} falhou: {exc}", level="error", job=job, run_id=run.id, items=run.items,
+                     ms=round((time.monotonic() - started) * 1000))
         raise
     else:
         execute("UPDATE runs SET finished_at = now(), status = 'ok', items = %s WHERE id = %s",
                 (run.items, run.id))
+        trace.record("job", f"{job} terminou: {run.items} itens", job=job, run_id=run.id, items=run.items,
+                     ms=round((time.monotonic() - started) * 1000))

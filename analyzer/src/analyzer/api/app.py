@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from analyzer import DISCLAIMER, db
+from analyzer.collector import youtube_list
 from analyzer.config import (
     PROVIDERS,
     SECRET_KEYS,
@@ -33,6 +34,8 @@ from analyzer.config import (
     llm_provider_name,
     save_secrets,
     secret,
+    setting,
+    sources_config,
     stored_secrets,
 )
 from analyzer.crypto.market import fear_greed_latest
@@ -500,6 +503,32 @@ def put_config(cfg: ConfigIn) -> dict:
         db.execute("INSERT INTO settings (key, value, updated_at) VALUES (%s, %s, now()) "
                    "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (key, db.json(value)))
     return get_config()
+
+
+def _youtube_state() -> dict:
+    lines = youtube_list.parse_lines(setting(youtube_list.LIST_KEY, "") or "")
+    resolved = setting(youtube_list.RESOLVED_KEY, {}) or {}
+    included = [{"name": s["name"], "url": s["url"]} for s in sources_config()["sources"]
+                if s["kind"] == "youtube" and s.get("enabled", True)]
+    return {"text": setting(youtube_list.LIST_KEY, "") or "",
+            "items": [{"line": ln, **resolved.get(ln, {"ok": False, "error": "ainda não verificado"})} for ln in lines],
+            "included": included}
+
+
+class YoutubeIn(BaseModel):
+    text: str = Field(max_length=40_000)
+
+
+@router.get("/youtube")
+def get_youtube() -> dict:
+    return _youtube_state()
+
+
+@router.put("/youtube")
+def put_youtube(body: YoutubeIn) -> dict:
+    """Salva a lista de canais/vídeos e resolve cada linha (pode levar alguns segundos)."""
+    youtube_list.save(body.text)
+    return _youtube_state()
 
 
 def _secrets_status() -> dict:

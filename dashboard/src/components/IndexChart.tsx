@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api, num, pct } from "../api";
 import AreaChart from "./AreaChart";
+import { SkChart } from "./Skeleton";
 
 const PERIODS = ["5 dias", "1 mês", "No ano", "1 ano", "5 anos"] as const;
 const DAYS: Record<string, number> = { "1 mês": 31, "1 ano": 365, "5 anos": 1830 };
@@ -19,7 +20,7 @@ export default function IndexChart({ symbol }: { symbol: string }) {
     return all.filter((d) => d.time >= from);
   }, [all, last, period]);
 
-  if (q.isLoading) return <p className="muted">Carregando gráfico…</p>;
+  if (q.isLoading) return <SkChart h={240} />;
   if (!last || data.length < 2) return <p className="muted">Sem histórico de {symbol} ainda.</p>;
 
   const change = last.value / data[0].value - 1;

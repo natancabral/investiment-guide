@@ -78,3 +78,42 @@ def test_relevant_text_keeps_fee_sentences():
     text = "Abra sua conta. " * 2000 + "A corretagem é zero. O valor é R$ 0,00. Fim."
     out = inst.relevant_text(text, limit=500)
     assert "corretagem é zero" in out and "R$ 0,00" in out and len(out) <= 500
+
+
+def test_since_parses_ifdata_month():
+    from datetime import date
+    assert inst.since(194501) == date(1945, 1, 1)
+    assert inst.since(None) is None and inst.since(0) is None
+
+
+def test_build_profiles_uses_conglomerate_values():
+    cadastro = [
+        {"CodInst": "62169875", "NomeInstituicao": "NU INVESTIMENTOS", "DataInicioAtividade": 196807,
+         "CodConglomeradoPrudencial": "C0084693"},
+        {"CodInst": "60889128", "NomeInstituicao": "BANCO SOFISA", "DataInicioAtividade": 196104,
+         "CodConglomeradoPrudencial": None},
+        {"CodInst": "99999999", "NomeInstituicao": "OUTRA", "DataInicioAtividade": 200001, "CodConglomeradoPrudencial": None},
+    ]
+    values = {"C0084693": {"total_assets": 1e11, "credit_clients": 3.5e7}, "60889128": {"equity": 1e9}}
+    p = inst.build_profiles({"62169875", "60889128"}, cadastro, values)
+    assert set(p) == {"62169875", "60889128"}
+    assert p["62169875"]["total_assets"] == 1e11 and p["62169875"]["credit_clients"] == 35_000_000
+    assert p["60889128"]["equity"] == 1e9 and p["60889128"]["total_assets"] is None
+
+
+def test_latest_ifdata_month_walks_back_quarters(monkeypatch):
+    from datetime import date
+    asked = []
+    monkeypatch.setattr(inst, "_ifdata", lambda res, params: asked.append(params["@AnoMes"]) or
+                        ([{"x": 1}] if params["@AnoMes"] == "202609" else []))
+    assert inst.latest_ifdata_month(date(2026, 12, 21)) == "202609"
+    assert asked == ["202612", "202609"]
+    asked.clear()
+    monkeypatch.setattr(inst, "_ifdata", lambda res, params: asked.append(params["@AnoMes"]) or [])
+    with pytest.raises(RuntimeError):
+        inst.latest_ifdata_month(date(2027, 2, 1))
+    assert asked[:2] == ["202612", "202609"]
+
+
+def test_curated_cnpjs_are_bc_roots():
+    assert all(len(str(i["cnpj"])) == 8 for i in inst.curated() if i.get("cnpj"))

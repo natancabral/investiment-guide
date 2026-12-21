@@ -37,8 +37,10 @@ function syncRuntime() {
     copy(path.join(src, item), runtime(item));
   copy(dashboard, runtime("dashboard"));
   fs.mkdirSync(runtime("config"), { recursive: true });
+  // listas curadas que vêm com o app (ajustes do usuário ficam no banco) são sempre atualizadas
+  const shipped = new Set(["institutions.yaml"]);
   for (const file of fs.readdirSync(path.join(src, "config")))
-    if (!fs.existsSync(runtime("config", file))) copy(path.join(src, "config", file), runtime("config", file));
+    if (shipped.has(file) || !fs.existsSync(runtime("config", file))) copy(path.join(src, "config", file), runtime("config", file));
 }
 
 function readSecrets() {

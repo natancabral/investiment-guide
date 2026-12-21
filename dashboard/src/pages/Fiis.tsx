@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, brl, num, pct } from "../api";
+import { SkTable } from "../components/Skeleton";
 
 export default function Fiis() {
   const [tipo, setTipo] = useState("");
@@ -15,9 +16,10 @@ export default function Fiis() {
       <div className="row">
         <select value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="">Todos os tipos</option><option>tijolo</option><option>papel</option><option>fundo de fundos</option><option>híbrido</option></select>
         <input placeholder="Ticker" value={ticker} onChange={(e) => setTicker(e.target.value)} style={{ width: 120 }} />
-        <span className="muted">{rows.length} fundos</span>
+        {q.data && <span className="muted">{rows.length} fundos</span>}
       </div>
-      {q.isLoading && <p>Calculando (a primeira vez baixa os arquivos da CVM e da B3)…</p>}
+      {q.isLoading && <><p className="muted"><span className="syncing"><span className="spin" aria-hidden="true" />Calculando</span> a primeira vez baixa os arquivos da CVM e da B3 e pode levar alguns minutos.</p>
+        <SkTable head={["Fundo", "Tipo", "Nota", "Preço", "P/VP", "DY 12m", "Volume/dia", "Alertas"]} rows={10} label="Calculando notas dos FIIs…" /></>}
       {q.isError && <p className="err">{(q.error as Error).message}</p>}
       {rows.length > 0 && (
         <table>
