@@ -5,6 +5,7 @@ import { brl, pct, post } from "../api";
 import EvaluateStocks from "../components/EvaluateStocks";
 import BuyTable, { type Item } from "../components/BuyTable";
 import TaxInfo from "../components/TaxInfo";
+import { incomeFor } from "../income";
 
 interface Hist { since: string; until: string; nominal: number; real: number; volatility: number; max_drop: number; worst_12m: number; best_12m: number; window_years: number; p10: number; p50: number; p90: number }
 interface Plan {
@@ -103,6 +104,7 @@ export default function ActionPlan() {
         {p.today.length > 0 && <><h3>O que comprar hoje</h3><BuyTable items={p.today} /></>}
         {p.monthly.length > 0 && <><h3>O que comprar a cada mês</h3><BuyTable items={p.monthly} /></>}
         <p className="muted">Preços de fechamento até {p.price_date ?? "—"}; confira na corretora antes de comprar. Para menos de 100 ações, use o mercado fracionário (código com F no final). Ações e FIIs saem só da sua lista acompanhada, ordenados pelo sinal de preço. Na análise, "inflação subir" usa 10% ao ano e "deflação" usa -1% ao ano, como exemplos; a coluna "É bom?" segue regras fixas, para estudo, e não é recomendação.</p>
+        {[...p.today, ...p.monthly].some((i) => incomeFor(i.asset_class, i.name).pays) && <p className="muted"><b>Rendimentos:</b> os itens marcados "paga" depositam dinheiro na sua conta da corretora. Ele não volta sozinho para o investimento: junte ao aporte do mês seguinte e siga os percentuais acima. Os marcados "reinveste sozinho" já acumulam dentro do ativo.</p>}
 
         <h3>Projeção ano a ano</h3>
         <div className="chartbox" style={{ height: 300 }}><ResponsiveContainer><LineChart data={p.projection}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="year" tickFormatter={(y) => `ano ${y}`} /><YAxis width={100} tickFormatter={(v) => brl(v)} /><Tooltip formatter={(v) => brl(Number(v))} labelFormatter={(y) => `ano ${y}`} /><Legend />

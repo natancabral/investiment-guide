@@ -11,6 +11,7 @@ export default function Fiis() {
     <>
       <h2>Nota de FIIs</h2>
       <p className="sub">FIIs com mais de R$ 500 mil negociados por dia, comparados com os do mesmo tipo (preço, renda, liquidez e gestão). Nota acima de 0 = melhor que a mediana dos pares. Método adaptado do Jabuti; dados da CVM e da B3. Não é recomendação.</p>
+      <p className="muted">FIIs pagam rendimento todo mês, em geral isento de IR para pessoa física (com condições). O dinheiro cai na conta da corretora e não é reinvestido sozinho: você decide onde aplicar. DY alto pode vir com queda da cota.</p>
       <div className="row">
         <select value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="">Todos os tipos</option><option>tijolo</option><option>papel</option><option>fundo de fundos</option><option>híbrido</option></select>
         <input placeholder="Ticker" value={ticker} onChange={(e) => setTicker(e.target.value)} style={{ width: 120 }} />

@@ -1,4 +1,5 @@
 import { brl, num, pct } from "../api";
+import { incomeFor } from "../income";
 
 export interface Item { asset_class: string; name: string; amount: number; price: number | null; quantity: number | null; risk: string; note: string }
 
@@ -55,14 +56,17 @@ function analyze(i: Item, items: Item[]): Analysis {
 
 export default function BuyTable({ items }: { items: Item[] }) {
   return (
-    <table><thead><tr><th>O que comprar</th><th>Valor</th><th>Imposto</th><th>Se a inflação subir</th><th>Se houver deflação</th><th>É bom?</th><th>Risco</th></tr></thead>
+    <table><thead><tr><th>O que comprar</th><th>Valor</th><th>Rendimento</th><th>Imposto</th><th>Se a inflação subir</th><th>Se houver deflação</th><th>É bom?</th><th>Risco</th></tr></thead>
       <tbody>{items.map((i) => {
         const a = analyze(i, items);
+        const inc = incomeFor(i.asset_class, i.name);
         return (
           <tr key={i.asset_class + i.name}>
             <td><b>{i.name}</b>{i.note && <div className="muted">{i.note}</div>}</td>
             <td style={{ whiteSpace: "nowrap" }}><b>{brl(i.amount)}</b>
               <div className="muted">{i.quantity === null ? "pelo valor" : i.quantity === 0 ? "não compra 1 cota: acumule" : `${num(i.quantity, Number.isInteger(i.quantity) ? 0 : 6)}${i.price ? ` × ${brl(i.price, 2)}` : ""}`}</div></td>
+            <td><span className={`pill ${inc.pays ? "positivo" : "neutro"}`}>{inc.pays ? "paga" : "reinveste sozinho"}</span>
+              <div className="muted">{inc.frequency}. {inc.tax}.</div></td>
             <td>{a.tax}</td>
             <td>{a.up}</td>
             <td>{a.down}</td>

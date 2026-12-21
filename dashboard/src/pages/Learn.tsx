@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { INCOME_TABLE } from "../income";
 
 type Chapter = { title: string; body: ReactNode };
 
@@ -90,6 +91,27 @@ const CHAPTERS: Chapter[] = [
       </ul>
       <h3>ETFs: uma cesta em uma compra</h3>
       <p>Um ETF é um fundo negociado em bolsa que segue um índice. Com uma cota você tem dezenas ou centenas de empresas, no Brasil ou fora, pagando uma taxa anual. Para quem está começando e não quer estudar empresa por empresa, é uma forma simples de diversificar. Ele também cai quando o mercado cai.</p>
+    </>),
+  },
+  {
+    title: "Rendimentos: receber e reinvestir",
+    body: (<>
+      <p>Alguns investimentos pagam rendimentos em dinheiro, que cai na conta da corretora. Outros guardam o rendimento dentro do próprio ativo e só entregam no resgate. Os dois crescem com juros compostos. A diferença é quem reinveste: <b>você</b> ou o <b>próprio ativo</b>.</p>
+      <table><thead><tr><th>Investimento</th><th>Paga?</th><th>Quando</th><th>Imposto sobre o rendimento</th></tr></thead>
+        <tbody>{INCOME_TABLE.map((r) => (
+          <tr key={r.what}><td><b>{r.what}</b><div className="muted">{r.example}</div></td>
+            <td><span className={`pill ${r.pays ? "positivo" : "neutro"}`}>{r.pays ? "paga" : "reinveste sozinho"}</span></td>
+            <td>{r.frequency}</td><td className="muted">{r.tax}</td></tr>
+        ))}</tbody></table>
+      <h3>Reinvestir é com você</h3>
+      <p>O rendimento não volta sozinho para o investimento. Se ficar parado na conta, deixa de render. Some o que recebeu ao aporte do mês e siga a divisão da sua carteira: muitas vezes faz mais sentido colocar o dinheiro na classe que ficou abaixo do alvo do que comprar mais do mesmo ativo.</p>
+      <h3>Pagar todo mês não é melhor por si só</h3>
+      <ul>
+        <li>Quando o rendimento tem IR (JCP, Tesouro com juros semestrais, debêntures comuns), o imposto sai a cada pagamento e menos dinheiro continua rendendo.</li>
+        <li>Se você ainda não precisa da renda, um título que reinveste sozinho (Tesouro IPCA+ sem cupom, Tesouro Selic) só paga IR no resgate. Por isso o <Link to="/plano">Plano de Ação</Link> sugere títulos sem juros semestrais.</li>
+        <li>Rendimento alto pode vir junto com queda no preço da cota ou da ação. Olhe o retorno total, não só o que cai na conta.</li>
+      </ul>
+      <p className="muted">Regras para pessoa física, conferidas em 21/12/2026. Elas mudam: confirme antes de investir. Na tela Plano de Ação, a coluna "Rendimento" mostra se cada sugestão de compra paga ou reinveste sozinha.</p>
     </>),
   },
   {
@@ -233,6 +255,7 @@ const CHAPTERS: Chapter[] = [
         <li><b>Ações (operação comum):</b> 15% sobre o ganho, isento no mês em que suas vendas de ações somam até R$ 20 mil. Day trade paga 20% e não tem isenção.</li>
         <li><b>ETFs de ações:</b> 15%, sem a isenção dos R$ 20 mil.</li>
         <li><b>FIIs:</b> 20% sobre o ganho na venda. Os rendimentos mensais costumam ser isentos para pessoa física, dentro das condições da lei.</li>
+        <li><b>JCP:</b> 15% retidos na fonte. Veja quem paga rendimentos no capítulo "Rendimentos: receber e reinvestir".</li>
         <li><b>Tesouro e CDB:</b> de 22,5% (até 180 dias) a 15% (acima de 720 dias) sobre o rendimento.</li>
         <li><b>Dividendos:</b> desde 2026 há retenção de 10% quando passam de R$ 50 mil no mês, pagos por uma mesma empresa a uma pessoa.</li>
       </ul>
