@@ -1,0 +1,31 @@
+# Instituições acompanhadas na tela Início (comparativo de taxas).
+# As taxas NÃO ficam aqui: o job `fees` lê a página oficial (`fees_url`) toda semana e a IA extrai os valores.
+# Sem `fees_url`, a Claude (se configurada) procura a página de tarifas só dentro do domínio de `site`
+# e guarda o endereço achado para as próximas leituras.
+# Novas instituições sugeridas pela IA aparecem na tela para você aprovar; aprovadas não precisam vir para cá.
+#
+# kind: banco | corretora | gestora | plataforma
+
+institutions:
+  - {slug: nubank, name: Nubank (NuInvest), kind: banco, site: nubank.com.br,
+     fees_url: https://nubank.com.br/sobre-investimentos/taxas-e-precos}
+  - {slug: inter, name: Inter, kind: banco, site: inter.co}
+  - {slug: itau, name: Itaú (íon), kind: banco, site: itau.com.br,
+     fees_url: https://itau.com.br/investimentos/tipos-de-investimentos/custos-operacionais}
+  - {slug: caixa, name: Caixa, kind: banco, site: caixa.gov.br,
+     fees_url: https://www.caixa.gov.br/voce/poupanca-e-investimentos/acoes-online/custos-operacionais/}
+  - {slug: bb, name: Banco do Brasil, kind: banco, site: bb.com.br}
+  - {slug: c6, name: C6 Bank, kind: banco, site: c6bank.com.br}
+  - {slug: btg, name: BTG Pactual, kind: banco, site: btgpactual.com}
+  - {slug: xp, name: XP Investimentos, kind: corretora, site: xpi.com.br,
+     fees_url: https://www.xpi.com.br/custos-operacionais}
+  - {slug: rico, name: Rico, kind: corretora, site: rico.com.vc,
+     fees_url: https://riconnect.rico.com.vc/taxa-de-corretagem}
+  - {slug: clear, name: Clear, kind: corretora, site: clear.com.br}
+  - {slug: agora, name: Ágora (Bradesco), kind: corretora, site: agorainvestimentos.com.br}
+  - {slug: toro, name: Toro (Santander), kind: corretora, site: toroinvestimentos.com.br}
+  - {slug: genial, name: Genial Investimentos, kind: corretora, site: genialinvestimentos.com.br}
+  - {slug: avenue, name: Avenue (exterior), kind: corretora, site: avenue.us}
+  - {slug: warren, name: Warren, kind: gestora, site: warren.com.br}
+  - {slug: tesouro-direto, name: Tesouro Direto (B3), kind: plataforma, site: tesourodireto.com.br,
+     fees_url: https://www.b3.com.br/pt_br/produtos-e-servicos/tarifas/tarifas-de-tesouro-direto/}

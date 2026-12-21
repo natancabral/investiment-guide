@@ -10,7 +10,7 @@ from analyzer.collector.service import collect_all
 from analyzer.crypto import market as crypto
 from analyzer.mail import accounts as mail_accounts
 from analyzer.mail import service as mail
-from analyzer.market import b3, macro, tesouro
+from analyzer.market import b3, institutions, macro, tesouro
 from analyzer.media import browser_agent
 from analyzer.nlp import digest, pipeline
 from analyzer.signals import service as signals
@@ -66,6 +66,29 @@ def job_html_sources(min_hours: float = 6) -> None:
         run.add(browser_agent.collect_html_sources())
 
 
+def _ran_recently(job: str, hours: float) -> bool:
+    last = db.fetch_one("SELECT max(started_at) AS t FROM runs WHERE job = %s AND status = 'ok'", (job,))
+    return bool(last and last["t"] and (datetime.now(UTC) - last["t"]).total_seconds() < hours * 3600)
+
+
+def job_fees(min_days: float = 7) -> None:
+    """Taxas de bancos, corretoras e gestoras (páginas oficiais + IA). Semanal."""
+    if _ran_recently("fees", min_days * 24):
+        return
+    with db.track("fees") as run:
+        run.add(institutions.update_fees())
+
+
+def job_institution_suggestions(min_days: float = 30, manual: bool = False) -> None:
+    """Claude com busca na web sugere instituições novas. Mensal; sem Claude, o ciclo só pula."""
+    if _ran_recently("institution_suggestions", min_days * 24):
+        return
+    if not manual and not institutions.claude_available():
+        return
+    with db.track("institution_suggestions") as run:
+        run.add(institutions.update_suggestions())
+
+
 def job_digest() -> None:
     with db.track("digest") as run:
         run.add(digest.generate())
@@ -81,7 +104,8 @@ def job_email() -> None:
 
 def cycle() -> None:
     """Um ciclo completo. Falha de um job não impede os outros."""
-    for job in (job_market, job_crypto, job_signals, job_email, job_news, job_html_sources):
+    for job in (job_market, job_crypto, job_signals, job_email, job_news, job_html_sources, job_fees,
+                job_institution_suggestions):
         try:
             job()
         except Exception:
@@ -89,4 +113,5 @@ def cycle() -> None:
 
 
 JOBS = {"collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
-        "digest": job_digest, "cycle": cycle}
+        "digest": job_digest, "fees": lambda: job_fees(0),
+        "institution_suggestions": lambda: job_institution_suggestions(0, manual=True), "cycle": cycle}

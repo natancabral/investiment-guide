@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, num, pct, post } from "../api";
 import IndexChart from "../components/IndexChart";
+import Institutions from "../components/Institutions";
 import Movers from "../components/Movers";
 
 const MARKET_NAMES: Record<string, string> = { IBOV: "Ibovespa", USDBRL: "Dólar", SP500: "S&P 500", BTCUSDT: "Bitcoin (US$)", ETHUSDT: "Ethereum (US$)" };
@@ -38,6 +39,8 @@ export default function Overview() {
           </div>
         ))}
       </div>
+      <h3>Bancos, corretoras e gestoras: taxas</h3>
+      <Institutions />
       <h3>Cotações do dia</h3>
       <Movers />
       <h3>Ibovespa</h3>

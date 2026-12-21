@@ -61,7 +61,8 @@ def main() -> None:
 
     r = sub.add_parser("run", help="roda um job uma vez")
     r.add_argument("job", nargs="?", default="cycle",
-                   choices=["cycle", "collect", "email", "market", "crypto", "signals", "news", "html_sources", "digest"])
+                   choices=["cycle", "collect", "email", "market", "crypto", "signals", "news", "html_sources", "digest",
+                            "fees", "institution_suggestions"])
 
     e = sub.add_parser("eval", help="compara modelos na leitura de notícias (docs/llm-eval.md)")
     e.add_argument("--models", default="ollama:gemma3:4b",

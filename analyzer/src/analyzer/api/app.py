@@ -39,7 +39,7 @@ from analyzer.crypto.market import fear_greed_latest
 from analyzer.jobs import JOBS
 from analyzer.mail import accounts as mail_accounts
 from analyzer.mail import service as mail
-from analyzer.market import cotahist, fii_screener, long_history, macro, tesouro
+from analyzer.market import cotahist, fii_screener, institutions, long_history, macro, tesouro
 from analyzer.planner import action_plan, evaluate, ir_bolsa, projection, rebalance, tax
 from analyzer.portfolio import importer
 from analyzer.signals.service import latest_signals
@@ -571,6 +571,30 @@ def llm_status() -> dict:
         except Exception as exc:
             out[name] = {"available": False, "error": str(exc)[:200]}
     return out
+
+
+@router.get("/institutions")
+def institutions_list() -> dict:
+    return institutions.overview()
+
+
+class ReviewIn(BaseModel):
+    accept: bool
+
+
+@router.post("/institutions/fees/{fee_id}/review")
+def institution_fee_review(fee_id: int, body: ReviewIn) -> dict:
+    institutions.review_fee(fee_id, body.accept)
+    return {"ok": True}
+
+
+@router.post("/institutions/suggestions/{suggestion_id}/review")
+def institution_suggestion_review(suggestion_id: int, body: ReviewIn) -> dict:
+    try:
+        institutions.review_suggestion(suggestion_id, body.accept)
+    except KeyError:
+        raise HTTPException(404, "sugestão não encontrada ou já revisada") from None
+    return {"ok": True}
 
 
 @router.post("/run/{job}")
