@@ -1,6 +1,12 @@
 """Regras de IR para pessoa física (Brasil), vigentes e previstas para 2027.
 
-Lei 15.588/2026 (15/12/2026): 5% sobre LCI, LCA, CRI, CRA e LIG emitidos a partir de 2027.
+Lei 15.588/2026 (15/12/2026, conferida no Planalto em 21/12/2026):
+- art. 36: 5% na fonte sobre LCI, LCA, CRI, CRA e LIG emitidos a partir de 2027;
+- art. 37: o art. 3º da Lei 11.033/2004 passa a isentar só letra hipotecária (inc. II) e CDA, WA e
+  CDCA (inc. IV), por isso esses seguem isentos;
+- art. 38: títulos emitidos e integralizados até 31/12/2026 seguem isentos, também no secundário;
+- art. 36, parágrafo único: FII e Fiagro pagam 5% definitivos sobre o que ganham com os títulos novos.
+A lei não trata de renovação automática: uma "renovação" que seja emissão nova cai na regra nova.
 Se a regra mudar, ajuste LCI_LCA_RATE_2027 e ISENTOS_TRIBUTADOS_2027.
 """
 
@@ -12,7 +18,7 @@ PL_6155_STATUS = "virou a Lei 15.588/2026: 5% de IR nas emissões a partir de 20
 CUTOFF_2027 = date(2027, 1, 1)
 LCI_LCA_RATE_2027 = 0.05
 ISENTOS_TRIBUTADOS_2027 = {"LCI", "LCA", "CRI", "CRA", "LIG"}
-SEMPRE_ISENTOS = {"DEBENTURE_INCENTIVADA", "LCD", "CPR", "CDCA", "LH", "POUPANCA"}
+SEMPRE_ISENTOS = {"DEBENTURE_INCENTIVADA", "LCD", "CPR", "CDCA", "CDA", "WA", "LH", "POUPANCA"}
 REGRESSIVA = {"CDB", "TESOURO", "LC", "DEBENTURE", "RDB"}
 
 # IOF regressivo nos primeiros 29 dias (percentual do rendimento)

@@ -15,7 +15,8 @@ export default function Taxes() {
         <p className="muted">CDI de referência: {pct(data.cdi, 2)} a.a. · PL 6.155/2026: {data.status_pl_6155}</p>
         <table><thead><tr><th>Aplicação</th><th>Bruto a.a.</th><th>Líquido a.a.</th><th>Líquido em % do CDI</th></tr></thead>
           <tbody>{data.rows.map((r: any) => <tr key={r.label}><td>{r.label}</td><td>{pct(r.gross, 2)}</td><td><b>{pct(r.net, 2)}</b></td><td>{pct(r.net_pct_cdi, 1)}</td></tr>)}</tbody></table>
-        <p className="muted">LCI/LCA emitidas até 31/12/2026 seguem isentas até o vencimento. A partir de 01/01/2027, 5% na fonte. CDB e Tesouro não mudam. Sem garantia do FGC além do teto por CPF e instituição.</p>
+        <p className="muted">LCI, LCA, CRI, CRA e LIG emitidas e integralizadas até 31/12/2026 seguem isentas até o vencimento, inclusive se vendidas depois. As emitidas a partir de 01/01/2027 pagam 5% na fonte, em qualquer prazo. Letra hipotecária, CDCA, CDA/WA, debêntures incentivadas e poupança seguem isentas. CDB e Tesouro não mudam. Sem garantia do FGC além do teto por CPF e instituição.</p>
+        <p className="muted">Renovação automática: a lei não trata do assunto. Se o banco reaplicar em um título novo em 2027, ele entra na regra de 5%; confira a data de emissão no extrato. Como os 5% não caem com o prazo, a vantagem da LCI/LCA nova sobre o CDB diminui mais nos prazos curtos.</p>
       </>)}
     </>
   );

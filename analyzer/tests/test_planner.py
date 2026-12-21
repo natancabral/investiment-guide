@@ -65,6 +65,11 @@ def test_lci_2027_rule():
     assert tax.income_tax_rate("LCA", 400, date(2027, 1, 2)) == 0.05
     assert tax.income_tax_rate("CDB", 400) == 0.175
     assert tax.income_tax_rate("DEBENTURE_INCENTIVADA", 400) == 0.0
+    # art. 37 da Lei 15.588/2026: letra hipotecária e CDA/WA/CDCA continuam isentos
+    for product in ("LH", "CDCA", "CDA", "WA"):
+        assert tax.income_tax_rate(product, 400, date(2027, 3, 1)) == 0.0
+    for product in ("CRI", "CRA", "LIG"):
+        assert tax.income_tax_rate(product, 400, date(2027, 3, 1)) == 0.05
 
 
 def test_lca_90_becomes_85_5_cdi():

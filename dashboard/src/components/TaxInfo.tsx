@@ -1,4 +1,4 @@
-// Regras conferidas em 20/12/2026. Leis mudam: ao atualizar, revise também analyzer/planner/tax.py e action_plan.py.
+// Regras conferidas em 21/12/2026. Leis mudam: ao atualizar, revise também analyzer/planner/tax.py e action_plan.py.
 const PLANALTO = "https://www.planalto.gov.br/ccivil_03/";
 const BORA = "https://borainvestir.b3.com.br/";
 
@@ -26,8 +26,8 @@ const RULES: Rule[] = [
     charge: "15% sobre o lucro de ETF de ações. Não há isenção de R$ 20 mil.",
     how: "Você calcula e paga por DARF.", sources: ["etf"] },
   { classes: ["fiis"], what: "Fundos imobiliários",
-    charge: "20% sobre o lucro na venda das cotas, sem isenção por valor. Os rendimentos mensais são isentos se o fundo e o cotista cumprirem as condições da lei (como fundo com 100 cotistas ou mais).",
-    how: "DARF sobre o lucro da venda.", sources: ["l8668", "l11033"] },
+    charge: "20% sobre o lucro na venda das cotas, sem isenção por valor. Os rendimentos mensais são isentos se o fundo e o cotista cumprirem as condições da lei (como fundo com 100 cotistas ou mais). A partir de 2027, o próprio fundo paga 5% sobre o que ganha com LCI, LCA, CRI, CRA e LIG emitidos desde então, o que reduz o rendimento dos FIIs de papel.",
+    how: "DARF sobre o lucro da venda.", sources: ["l8668", "l11033", "l15588"] },
   { classes: ["exterior"], what: "Conta em corretora no exterior",
     charge: "15% ao ano sobre rendimentos e lucros. Remessas pagam IOF de câmbio.",
     how: "Na declaração anual do IR.", sources: ["l14754"] },
@@ -45,7 +45,7 @@ export default function TaxInfo({ classes }: { classes: string[] }) {
           <tr key={r.what}><td><b>{r.what}</b></td><td>{r.charge}</td><td className="muted">{r.how}</td>
             <td>{r.sources.map((s) => <div key={s}><a href={SOURCES[s][1]} target="_blank" rel="noreferrer">{SOURCES[s][0]}</a></div>)}</td></tr>
         ))}</tbody></table>
-      <p className="muted">LCI, LCA, CRI e CRA emitidos a partir de 2027 pagam 5% de IR; os emitidos até 31/12/2026 seguem isentos (<a href={SOURCES.l15588[1]} target="_blank" rel="noreferrer">{SOURCES.l15588[0]}</a>). Regras para pessoa física, conferidas em 20/12/2026. Mudam com frequência: confirme antes de investir ou declarar.</p>
+      <p className="muted">LCI, LCA, CRI, CRA e LIG emitidos a partir de 2027 pagam 5% de IR; os emitidos e integralizados até 31/12/2026 seguem isentos (<a href={SOURCES.l15588[1]} target="_blank" rel="noreferrer">{SOURCES.l15588[0]}</a>). Regras para pessoa física, conferidas em 21/12/2026. Mudam com frequência: confirme antes de investir ou declarar.</p>
     </>
   );
 }
