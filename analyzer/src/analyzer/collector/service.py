@@ -15,7 +15,7 @@ import httpx
 import yaml
 
 from analyzer import db
-from analyzer.collector import youtube_list
+from analyzer.collector import youtube_backfill, youtube_list
 from analyzer.collector.feeds import FeedItem, canonical, extract_article, parse_copom, parse_feed, url_hash
 from analyzer.config import CONFIG_DIR
 from analyzer.nlp.pipeline import sync_sources
@@ -101,6 +101,27 @@ def _store(slug: str, item: FeedItem, url: str, content: str | None) -> bool:
 def _collect_source(http: Fetcher, source: dict, block: dict) -> int:
     body = http.get(source["feed_url"], bool(source.get("feed_ignores_robots")))
     items = parse_copom(body) if source["kind"] == "official" else parse_feed(body, source["kind"] == "youtube", MAX_ITEMS)
+    return _store_items(http, source, items, block)
+
+
+def _backfill_channel(http: Fetcher, source: dict, block: dict) -> int:
+    """Vídeos dos últimos meses que o RSS não alcança (no máximo a cada backfill_every_hours)."""
+    cid = youtube_backfill.channel_id(source)
+    if source["kind"] != "youtube" or not cid or not youtube_backfill.due(source["slug"]):
+        return 0
+    try:
+        items = youtube_backfill.channel_videos(cid, source.get("name"))
+    except Exception as exc:  # 403/rede: tenta de novo na próxima coleta
+        log.warning("histórico do canal %s falhou: %s", source["slug"], exc)
+        return 0
+    inserted = _store_items(http, source, items, block)
+    youtube_backfill.mark_done(source["slug"])
+    if inserted:
+        log.info("canal %s: %d vídeo(s) dos últimos meses na fila", source["slug"], inserted)
+    return inserted
+
+
+def _store_items(http: Fetcher, source: dict, items: list[FeedItem], block: dict) -> int:
     inserted = 0
     for item in items:
         if is_blocked_url(item.url, block) or mentions_blocked_name(item.title, block) \
@@ -148,6 +169,7 @@ def collect_all() -> int:
                 except Exception as exc:  # uma fonte fora do ar não derruba as outras
                     errors += 1
                     log.warning("fonte %s falhou: %s", s["slug"], exc)
+                run.add(_backfill_channel(http, s, cfg.get("blocklist", {})))
             total = run.items
         if errors:
             db.execute("UPDATE runs SET message = %s WHERE id = %s", (f"{errors} fonte(s) com erro", run.id))

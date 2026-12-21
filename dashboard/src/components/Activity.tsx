@@ -1,7 +1,7 @@
-import { useIsFetching, useIsMutating, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 
-/** Job rodando em algum serviço (analyzer em Python, news-collector em Java…), vindo do SSE /api/events. */
+/** Job rodando no analyzer (tabela runs), vindo do SSE /api/events. */
 export interface RunningJob { service: string; job: string; started_at: string }
 
 const JOB_NAMES: Record<string, string> = {
@@ -30,23 +30,6 @@ export function useServerEvents() {
     return () => es.close();
   }, [qc]);
   return running;
-}
-
-/** Atrasa o "ligado" para pedidos rápidos não piscarem a barra. */
-function useDelayed(on: boolean, ms = 250) {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (!on) { setShown(false); return; }
-    const t = setTimeout(() => setShown(true), ms);
-    return () => clearTimeout(t);
-  }, [on, ms]);
-  return shown;
-}
-
-/** Barra fina sob o cabeçalho: aparece enquanto o navegador busca dados ou um job roda no servidor. */
-export function ActivityBar({ running }: { running: RunningJob[] }) {
-  const fetching = useIsFetching() + useIsMutating() > 0;
-  return <div className={`activity ${useDelayed(fetching) || running.length > 0 ? "on" : ""}`} aria-hidden="true" />;
 }
 
 /** Selo "Atualizando cotações, notícias…" com os jobs em execução nos serviços. */

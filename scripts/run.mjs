@@ -84,7 +84,6 @@ async function dev() {
   if (!fs.existsSync(env)) fs.copyFileSync(path.join(ROOT, ".env.example"), env);
   deps(DASHBOARD);
   run("docker", ["compose", "up", "-d", "--wait", "postgres"]);
-  run("docker", ["compose", "run", "--rm", "flyway"]);
   const children = [
     spawn("uv", ["run", "analyzer", "serve"], options(path.join(ROOT, "analyzer"))),
     spawn("npm", ["run", "dev"], options(DASHBOARD)),

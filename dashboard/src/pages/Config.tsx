@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useState, type ComponentType } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type RunRow } from "../api";
 import { errorText, KeyField, useConfig, useSave } from "../components/settings";
 import Trace from "../components/Trace";
 import YoutubeList from "../components/YoutubeList";
 import Ai from "./Ai";
+import Email from "./Email";
 import { SkTable } from "../components/Skeleton";
 
 function Data() {
@@ -46,20 +47,43 @@ function Runs() {
   );
 }
 
-const TABS = [["dados", "Dados e coleta", Data], ["youtube", "Canais e vídeos", YoutubeList], ["ia", "IA", Ai],
-  ["execucoes", "Execuções", Runs], ["trace", "Trace", Trace]] as const;
+type Tab = { id: string; label: string; icon: string; what: string; Panel: ComponentType };
+const TABS: Tab[] = [
+  { id: "dados", label: "Dados e coleta", icon: "⏱", what: "De quanto em quanto tempo o app busca cotações e notícias, e o token da brapi para a B3.", Panel: Data },
+  { id: "email", label: "E-mail", icon: "✉", what: "Quais remetentes ler, notas de corretagem para importar na carteira e envio do resumo diário.", Panel: Email },
+  { id: "ia", label: "IA", icon: "✦", what: "Qual IA escreve os resumos e analisa as notícias: local (Ollama) ou na nuvem, com as chaves.", Panel: Ai },
+  { id: "youtube", label: "Canais e vídeos", icon: "▶", what: "Canais do YouTube acompanhados e os vídeos transcritos para a análise.", Panel: YoutubeList },
+  { id: "execucoes", label: "Execuções", icon: "↻", what: "Histórico dos jobs: o que rodou, quando, quantos itens e se deu erro.", Panel: Runs },
+  { id: "trace", label: "Trace", icon: "⌕", what: "Registro detalhado de cada chamada, para investigar quando algo não funciona.", Panel: Trace },
+];
 
 export default function Config() {
-  // A aba fica na URL (?aba=ia) para dar para linkar direto, como o antigo /ia.
+  // A aba fica na URL (?aba=ia) para dar para linkar direto, como o antigo /ia. Sem aba, mostra a home.
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some(([id]) => id === params.get("aba")) ? params.get("aba")! : "dados";
-  const setTab = (id: string) => setParams(id === "dados" ? {} : { aba: id }, { replace: true });
-  const Panel = TABS.find(([id]) => id === tab)![2];
-  return (
+  const current = TABS.find((t) => t.id === params.get("aba"));
+  const open = (id: string | null) => setParams(id ? { aba: id } : {});
+  if (!current) return (
     <>
       <h2>Configurações</h2>
+      <p className="sub">Escolha o que você quer ajustar.</p>
+      <div className="setting-grid">
+        {TABS.map((t) => (
+          <Link key={t.id} className="setting-box" to={`/config?aba=${t.id}`}>
+            <span className="setting-icon" aria-hidden="true">{t.icon}</span>
+            <b>{t.label}</b>
+            <span className="muted">{t.what}</span>
+            <span className="setting-go">Abrir →</span>
+          </Link>
+        ))}
+      </div>
+    </>
+  );
+  const { Panel } = current;
+  return (
+    <>
+      <div className="crumbs"><button type="button" className="link" onClick={() => open(null)}>← Configurações</button><span className="muted">/</span><b>{current.label}</b></div>
       <div className="pills" role="group" aria-label="Seções">
-        {TABS.map(([id, label]) => <button type="button" key={id} className={tab === id ? "on" : ""} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+        {TABS.map((t) => <button type="button" key={t.id} className={t.id === current.id ? "on" : ""} aria-pressed={t.id === current.id} onClick={() => open(t.id)}>{t.label}</button>)}
       </div>
       <Panel />
     </>

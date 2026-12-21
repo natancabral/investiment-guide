@@ -4,11 +4,11 @@ free = @pids=$$(lsof -ti tcp:$(1) -sTCP:LISTEN); if [ -n "$$pids" ]; then echo "
 	for i in $$(seq 20); do lsof -ti tcp:$(1) -sTCP:LISTEN >/dev/null || break; sleep 0.5; done; \
 	pids=$$(lsof -ti tcp:$(1) -sTCP:LISTEN); [ -z "$$pids" ] || kill -9 $$pids; fi
 
-.PHONY: up down stop analyzer dashboard test status
+.PHONY: up down stop analyzer dashboard test status hooks version
 
-up:            ## Postgres + migrações (Flyway)
-	docker compose up -d postgres
-	docker compose run --rm flyway
+up:            ## Postgres + migrações (db/migrations, aplicadas pelo analyzer)
+	docker compose up -d --wait postgres
+	cd analyzer && uv run analyzer migrate
 
 down:
 	docker compose down
@@ -30,3 +30,9 @@ test:
 
 status:
 	@curl -s localhost:28417/api/health || echo "analyzer fora do ar"; echo
+
+hooks:         ## Ativa os git hooks do projeto (bump de versão a cada commit)
+	git config core.hooksPath .githooks
+
+version:
+	@cat VERSION 2>/dev/null || echo 0.1.0

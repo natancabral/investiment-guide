@@ -1,4 +1,4 @@
-"""Linha de comando: analyzer serve | run | digest | eval | import-portfolio."""
+"""Linha de comando: analyzer serve | run | migrate | eval | import-portfolio | check | mail."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def main() -> None:
     r = sub.add_parser("run", help="roda um job uma vez")
     r.add_argument("job", nargs="?", default="cycle",
                    choices=["cycle", "collect", "email", "market", "crypto", "signals", "news", "html_sources", "digest",
-                            "fees", "institution_suggestions"])
+                            "fees", "institution_suggestions", "plan_rules"])
 
     e = sub.add_parser("eval", help="compara modelos na leitura de notícias (docs/llm-eval.md)")
     e.add_argument("--models", default="ollama:gemma3:4b",
@@ -71,6 +71,7 @@ def main() -> None:
     i = sub.add_parser("import-portfolio", help="importa XLSX da Área do Investidor B3 ou CSV simples")
     i.add_argument("file", type=Path)
 
+    sub.add_parser("migrate", help="aplica as migrações pendentes de db/migrations (o serve já faz isso)")
     sub.add_parser("check", help="testa as APIs externas e imprime JSON")
     m = sub.add_parser("mail", help="contas de e-mail (usado pelo app; saída em JSON)")
     m.add_argument("action", choices=["list", "add-gmail", "add-outlook", "remove", "test"])
@@ -78,7 +79,12 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-    if args.cmd == "check":
+    if args.cmd == "migrate":
+        from analyzer.migrate import migrate
+
+        applied = migrate()
+        print("aplicadas: " + ", ".join(applied) if applied else "banco já está em dia")
+    elif args.cmd == "check":
         from analyzer.checks import run_checks
 
         print(json.dumps(run_checks(), ensure_ascii=False))

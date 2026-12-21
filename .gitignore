@@ -7,8 +7,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 analyzer/data/
-# Java
-news-collector/target/
 # Node
 node_modules/
 dashboard/dist/

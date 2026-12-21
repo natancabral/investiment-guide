@@ -1,0 +1,5 @@
+#!/bin/sh
+# Sobe a versão a cada commit novo: fix -> patch (0.2.0 -> 0.2.1),
+# qualquer outro -> minor (0.2.1 -> 0.3.0). O major nunca muda.
+# Pular uma vez: SKIP_VERSION_BUMP=1 git commit ...
+exec python3 "$(git rev-parse --show-toplevel)/scripts/bump-version.py" --hook

@@ -8,7 +8,7 @@ from analyzer import db
 from analyzer.config import sources_config
 from analyzer.llm.providers import provider_for
 from analyzer.market.http import get
-from analyzer.media import video
+from analyzer.media import transcript, video
 from analyzer.nlp import finbert
 
 log = logging.getLogger(__name__)
@@ -42,9 +42,14 @@ def _body(article: dict) -> str | None:
         got = video.transcribe(article["url"])
         if not got:
             return article.get("summary") or None
-        text, lang, origin = got
-        db.execute("INSERT INTO video_transcripts (article_id, language, origin, text) VALUES (%s, %s, %s, %s) "
-                   "ON CONFLICT (article_id) DO NOTHING", (article["id"], lang, origin, text))
+        segments, lang, origin = got
+        text = video.text_of(segments)
+        md = transcript.to_markdown(title=article["title"], url=article["url"], source=article.get("source"),
+                                    published_at=article.get("published_at"), origin=origin, language=lang,
+                                    segments=segments, text=text)
+        db.execute("INSERT INTO video_transcripts (article_id, language, origin, text, segments, markdown) "
+                   "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (article_id) DO NOTHING",
+                   (article["id"], lang, origin, text, db.json(segments), md))
         return text
     if article.get("content"):
         return article["content"]
@@ -58,7 +63,7 @@ def _body(article: dict) -> str | None:
 
 def enrich_pending(limit: int = 40) -> int:
     articles = db.fetch_all("""
-        SELECT a.id, a.kind, a.title, a.summary, a.content, a.url, s.name AS source, s.preferred
+        SELECT a.id, a.kind, a.title, a.summary, a.content, a.url, a.published_at, s.name AS source, s.preferred
         FROM articles a JOIN sources s ON s.slug = a.source_slug
         WHERE a.status = 'new' OR (a.status = 'failed' AND a.attempts < %s)
         ORDER BY s.preferred DESC, a.attempts, a.published_at DESC NULLS LAST LIMIT %s""", (MAX_ATTEMPTS, limit))

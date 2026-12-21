@@ -17,6 +17,9 @@
   label span, .muted { font-weight: 400; opacity: .7; }
   .line { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; }
   .ok { color: #1a9b55; } .bad { color: #d64545; }
+  .notice { border: 1px solid #c98a0080; background: #c98a0014; border-radius: 12px; padding: 12px 16px; margin-top: 14px; }
+  .notice p { margin: 4px 0; }
+  a { color: #7a4fd6; }
   pre { max-height: 150px; overflow: auto; background: #8881; padding: 8px; border-radius: 8px; white-space: pre-wrap; font-size: 11px; }
   fieldset { border: 0; padding: 0; margin: 0; }
 </style>
@@ -25,6 +28,14 @@
   <h1>Configuração</h1>
   <div class="muted">Tudo roda no seu computador. Não há login.</div>
   <p id="error" class="bad" role="alert"></p>
+
+  <div class="notice" id="aiNotice">
+    <strong>Antes de começar: o app precisa de uma IA para ler as notícias.</strong>
+    <p>Opção 1 (grátis, roda no seu computador): instale o Ollama em
+      <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com/download</a>. O botão Instalar abaixo também tenta instalar por você.</p>
+    <p>Opção 2 (na nuvem, pago por uso): salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.
+      Com uma chave salva, o Ollama deixa de ser obrigatório.</p>
+  </div>
 
   <section>
     <h2>1. Programas necessários</h2>

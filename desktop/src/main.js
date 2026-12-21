@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
-const { extraPaths, venvExecutable, installCommand, startCommand } = require("./platform");
+const { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, browserCandidates } = require("./platform");
 
 const API_PORT = Number(process.env.INVEST_API_PORT || 28418);
 const DB_PORT = Number(process.env.INVEST_DB_PORT || 25440);
@@ -12,6 +12,8 @@ const PROJECT = process.env.INVEST_PROJECT || "investment-guide-app";
 const API = `http://127.0.0.1:${API_PORT}`;
 const MODEL = "gemma3:4b";
 const SECRET_KEYS = ["BRAPI_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "MS_CLIENT_ID"];
+// IAs na nuvem que substituem o Ollama (nome usado pelo analyzer → chave)
+const CLOUD_AI = { claude: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
 
 const WINDOWS = process.platform === "win32";
 process.env.PATH = [process.env.PATH, ...extraPaths()].join(path.delimiter);
@@ -62,9 +64,14 @@ function writeSecrets(values) {
   fs.writeFileSync(data("secrets.bin"), safeStorage.encryptString(JSON.stringify(next)), { mode: 0o600 });
 }
 
+/** Sem Ollama instalado, a IA padrão passa a ser a primeira com chave salva (a aba IA do dashboard ainda manda). */
+let ollamaMissing = false;
+const cloudProvider = (secrets = readSecrets()) => Object.keys(CLOUD_AI).find((p) => secrets[CLOUD_AI[p]]);
+
 const childEnv = () => ({
   ...process.env,
   ...readSecrets(),
+  ...(ollamaMissing && cloudProvider() ? { LLM_PROVIDER: cloudProvider() } : {}),
   DATABASE_URL: `postgresql://invest:invest@127.0.0.1:${DB_PORT}/invest`,
   DB_PORT: String(DB_PORT),
   API_PORT: String(API_PORT),
@@ -135,8 +142,11 @@ async function prereqStatus() {
   const out = [];
   for (const [id, p] of Object.entries(PREREQS)) {
     const installed = await p.installed();
-    out.push({ id, label: p.label, installed, ready: installed && (await p.ready()) });
+    // o Ollama vira opcional quando há chave de uma IA na nuvem
+    const optional = id === "ollama" && Boolean(cloudProvider());
+    out.push({ id, label: p.label, installed, optional, ready: installed && (await p.ready()) });
   }
+  ollamaMissing = !out.find((p) => p.id === "ollama").installed;
   return out;
 }
 
@@ -162,13 +172,14 @@ async function fixPrereq(id, log) {
   const p = PREREQS[id];
   if (!p) throw new Error("requisito desconhecido");
   if (!(await p.installed())) {
-    const command = installCommand(id);
+    const command = installCommand(id, process.platform, { brew: await works("brew", ["--version"]) });
     try {
-      if (!command) throw new Error("no Linux a instalação pede senha de administrador");
+      if (!command) throw new Error("precisa ser instalado por você");
       await run(...command, { onLine: log });
+      if (!(await p.installed())) throw new Error("instalou, mas o comando ainda não aparece");
     } catch (error) {
       await shell.openExternal(p.page);
-      throw new Error(`Não consegui instalar por aqui. Abri a página oficial: instale e clique em Verificar. (${error.message.slice(-200)})`);
+      throw new Error(`Não consegui instalar por aqui. ${manualSteps(id)} Depois clique em Verificar. (${error.message.slice(-200)})`);
     }
   }
   if (startCommand(id) && !(await p.ready())) {
@@ -184,8 +195,8 @@ async function startDatabase(log) {
     await startPrereq("docker");
     await waitFor(PREREQS.docker.ready, 120, notResponding("docker"));
   }
+  // as migrações rodam no próprio analyzer, na primeira conexão com o banco
   await compose(["up", "-d", "--wait", "postgres"], log);
-  await compose(["run", "--rm", "flyway"], log);
 }
 
 async function install(log) {
@@ -195,15 +206,31 @@ async function install(log) {
   log("Instalando Python 3.13 e bibliotecas (a primeira vez baixa alguns GB)…");
   await run("uv", ["sync", "--frozen", "--no-dev", "--python", "3.13", "--extra", "ai", "--extra", "browser",
     "--project", runtime("analyzer")], { onLine: log });
+  await ensureBrowser(log);
   if (await PREREQS.ollama.ready()) {
     log(`Baixando o modelo ${MODEL}…`);
     let last = 0;
     await run("ollama", ["pull", MODEL], { onLine: (l) => { if (Date.now() - last > 1000) { last = Date.now(); log(l.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")); } } });
+  } else if (cloudProvider()) {
+    log(`Sem Ollama: a IA vai usar a chave salva (${cloudProvider()}). Dá para trocar na aba IA.`);
   } else {
-    throw new Error("O Ollama está fechado: resolva o requisito e instale de novo.");
+    throw new Error("Sem IA: abra o Ollama ou salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.");
   }
   fs.writeFileSync(installedFlag(), JSON.stringify({ version: app.getVersion(), at: new Date().toISOString() }));
   log("Instalação concluída.");
+}
+
+/** O browser-use lê sites que dependem de JavaScript com um Chrome. Sem nenhum no sistema, baixa um Chromium
+ * só para o app (na pasta do usuário, sem senha). Falhar aqui não impede o resto. */
+async function ensureBrowser(log) {
+  if (browserCandidates().some((p) => fs.existsSync(p))) return;
+  log("Nenhum Chrome encontrado: baixando um Chromium para ler sites que dependem de JavaScript…");
+  try {
+    await run("uvx", ["playwright", "install", "chromium"], { onLine: log });
+  } catch (error) {
+    log(`Aviso: não consegui baixar o Chromium (${error.message.slice(-200)}). Só a leitura de alguns sites fica de fora.`
+      + (process.platform === "linux" ? " No Linux, instalar o chromium pelo gerenciador de pacotes resolve." : ""));
+  }
 }
 
 const portBusy = (port) => new Promise((resolve) => {
@@ -222,6 +249,7 @@ function stopServer() {
 async function startServer() {
   stopServer();
   if (await portBusy(API_PORT)) throw new Error(`A porta ${API_PORT} está ocupada por outro programa.`);
+  ollamaMissing = !(await PREREQS.ollama.installed());
   fs.mkdirSync(data("logs"), { recursive: true });
   const logFile = fs.openSync(data("logs", "analyzer.log"), "a");
   const child = spawn(venvBin(), ["serve", "--port", String(API_PORT)], { env: childEnv(), cwd: runtime(), stdio: ["ignore", logFile, logFile] });

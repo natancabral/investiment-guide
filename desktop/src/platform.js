@@ -14,7 +14,10 @@ function extraPaths(platform = process.platform, env = process.env, home = os.ho
     ];
   }
   const user = [path.posix.join(home, ".local/bin"), path.posix.join(home, ".deno/bin"), "/usr/local/bin"];
-  return platform === "darwin" ? ["/opt/homebrew/bin", ...user, "/Applications/Docker.app/Contents/Resources/bin"] : user;
+  if (platform !== "darwin") return user;
+  // o Ollama baixado sem Homebrew fica em ~/Applications; o comando ollama vem dentro do app
+  return ["/opt/homebrew/bin", ...user, "/Applications/Docker.app/Contents/Resources/bin",
+    "/Applications/Ollama.app/Contents/Resources", path.posix.join(home, "Applications/Ollama.app/Contents/Resources")];
 }
 
 const venvExecutable = (venv, name, platform = process.platform) =>
@@ -27,18 +30,48 @@ const PACKAGES = {
   ollama: { brew: ["--cask", "ollama-app"], winget: "Ollama.Ollama" },
 };
 
-/** Comando que instala o requisito, ou null quando exige senha de administrador (Linux). */
-function installCommand(id, platform = process.platform) {
-  if (platform === "darwin") return ["brew", ["install", ...PACKAGES[id].brew]];
+/** Instaladores oficiais que gravam só na pasta do usuário (sem sudo), para macOS sem Homebrew e Linux. */
+const SCRIPTS = {
+  uv: "curl -LsSf https://astral.sh/uv/install.sh | sh",
+  deno: "curl -fsSL https://deno.land/install.sh | sh -s -- -y",
+};
+const OLLAMA_MAC_ZIP = 'mkdir -p "$HOME/Applications" && curl -fsSL -o "$TMPDIR/ollama.zip" '
+  + 'https://ollama.com/download/Ollama-darwin.zip && ditto -xk "$TMPDIR/ollama.zip" "$HOME/Applications" '
+  + '&& rm -f "$TMPDIR/ollama.zip"';
+
+/** Comando que instala o requisito, ou null quando a pessoa precisa instalar (veja manualSteps). */
+function installCommand(id, platform = process.platform, { brew = false } = {}) {
   if (platform === "win32")
     return ["winget", ["install", "--id", PACKAGES[id].winget, "--exact", "--accept-package-agreements", "--accept-source-agreements"]];
+  if (platform === "darwin" && brew) return ["brew", ["install", ...PACKAGES[id].brew]];
+  if (platform === "darwin" && id === "ollama") return ["sh", ["-c", OLLAMA_MAC_ZIP]];
+  if (SCRIPTS[id]) return ["sh", ["-c", SCRIPTS[id]]];
   return null;
+}
+
+/** O que dizer quando não dá para instalar por aqui. */
+function manualSteps(id, platform = process.platform) {
+  if (platform === "linux" && id === "docker")
+    return "No Linux o Docker pede senha de administrador. Num terminal, rode: "
+      + "curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker $USER — depois saia e entre de novo na sessão.";
+  if (platform === "linux" && id === "ollama")
+    return "No Linux o Ollama pede senha de administrador. Num terminal, rode: curl -fsSL https://ollama.com/install.sh | sh";
+  if (platform === "linux" && id === "deno")
+    return "O instalador do Deno precisa do unzip (Ubuntu/Debian: sudo apt install unzip; Fedora: sudo dnf install unzip).";
+  if (platform === "darwin" && id === "docker")
+    return "Baixe o Docker Desktop na página que abri e arraste para Aplicativos (ou instale o Homebrew em brew.sh e clique em Instalar de novo).";
+  if (platform === "win32")
+    return "Se o winget não existir, atualize o \"Instalador de Aplicativo\" na Microsoft Store, ou instale pela página que abri.";
+  return "Instale pela página que abri e clique em Verificar.";
 }
 
 /** Como abrir o Docker ou o Ollama já instalados. `detached` = processo que continua rodando. */
 function startCommand(id, platform = process.platform, env = process.env) {
   const app = { docker: "Docker", ollama: "Ollama" }[id];
   if (!app) return null;
+  // o Ollama baixado em ~/Applications ainda pode não estar registrado no sistema: abre pelo caminho
+  if (platform === "darwin" && id === "ollama")
+    return { cmd: "sh", args: ["-c", 'open -a Ollama 2>/dev/null || open "$HOME/Applications/Ollama.app"'] };
   if (platform === "darwin") return { cmd: "open", args: ["-a", app] };
   if (platform === "win32") {
     const exe = id === "docker"
@@ -51,4 +84,19 @@ function startCommand(id, platform = process.platform, env = process.env) {
   return { cmd: "systemctl", args: ["--user", "start", "docker-desktop"] };
 }
 
-module.exports = { extraPaths, venvExecutable, installCommand, startCommand };
+/** Navegadores que o browser-use acha sozinho. Sem nenhum, a instalação baixa um Chromium próprio. */
+function browserCandidates(platform = process.platform, env = process.env, home = os.homedir()) {
+  if (platform === "darwin")
+    return ["Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium",
+      "Brave Browser.app/Contents/MacOS/Brave Browser"]
+      .flatMap((p) => [path.posix.join("/Applications", p), path.posix.join(home, "Applications", p)]);
+  if (platform === "win32") {
+    const programs = [env.ProgramFiles || "C:\\Program Files", env["ProgramFiles(x86)"] || "C:\\Program Files (x86)"];
+    return programs.flatMap((p) => [path.win32.join(p, "Google", "Chrome", "Application", "chrome.exe"),
+      path.win32.join(p, "Microsoft", "Edge", "Application", "msedge.exe")]);
+  }
+  return ["/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+    "/snap/bin/chromium", "/usr/bin/brave-browser"];
+}
+
+module.exports = { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, browserCandidates };

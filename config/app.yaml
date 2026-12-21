@@ -3,8 +3,8 @@
 
 schedule:
   analysis_interval_minutes: 60     # analyzer: mercado, cripto, notícias, sinais
-  collect_interval_minutes: 60      # news-collector (Java)
-  digest_cron: "0 7 * * *"          # resumo diário às 07:00
+  collect_interval_minutes: 60      # coletor de notícias (analyzer)
+  digest_cron: "0 7,12,17,22 * * *" # resumo 4x ao dia: 07:00, 12:00, 17:00 e 22:00
 
 llm:
   provider: ollama                   # ollama | claude | auto
@@ -20,6 +20,8 @@ llm:
 video:
   whisper_model: small               # tiny | base | small | medium
   max_minutes: 90
+  backfill_days: 90                  # também busca os vídeos dos canais publicados nos últimos N dias (o RSS só traz 15)
+  backfill_every_hours: 12           # cada canal é revisto no máximo a cada N horas
 
 market:
   brapi_base_url: https://brapi.dev/api

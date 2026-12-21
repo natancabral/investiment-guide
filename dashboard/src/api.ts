@@ -27,6 +27,6 @@ export interface NewsItem {
   id: number; kind: string; title: string; url: string; published_at: string | null; collected_at: string; status: string;
   source: string; source_slug: string; category: string; preferred: boolean; summary: string | null;
   sentiment: number | null; sentiment_label: string | null; finbert_label: string | null; tickers: string[]; thesis: string | null;
-  horizon: string | null; provider: string | null; model: string | null;
+  horizon: string | null; provider: string | null; model: string | null; has_transcript?: boolean;
 }
 export interface RunRow { id: number; service: string; job: string; started_at: string; finished_at: string | null; status: string; items: number; message: string | null }

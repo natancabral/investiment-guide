@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, brl, num, pct, post } from "../api";
+import MoneyInput from "../components/MoneyInput";
 import { Sk, SkChart, SkPage, SkTable } from "../components/Skeleton";
 
 export default function Projection() {
@@ -24,11 +25,11 @@ export default function Projection() {
       <h2>Projeção 2046</h2>
       <p className="sub">Valores de hoje (acima da inflação). O líquido desconta 10% sobre o PGBL e 15% sobre o ganho nominal do resto. Retorno real constante é uma simplificação: o mercado oscila.</p>
       <div className="row">
-        <label className="f">Patrimônio inicial<input type="number" value={f.initial} onChange={(e) => set("initial", +e.target.value)} /></label>
-        {f.steps.map((s: any, i: number) => <label className="f" key={s.start}>Aporte desde {s.start}<input type="number" value={s.monthly} onChange={(e) => setStep(i, +e.target.value)} /></label>)}
-        <label className="f">PGBL por mês<input type="number" value={f.pgbl_monthly} onChange={(e) => set("pgbl_monthly", +e.target.value)} /></label>
-        <label className="f">Restituição anual reinvestida<input type="number" value={f.restitution} onChange={(e) => set("restitution", +e.target.value)} /></label>
-        <label className="f">Gasto mensal<input type="number" value={f.monthly_expense} onChange={(e) => set("monthly_expense", +e.target.value)} /></label>
+        <label className="f">Patrimônio inicial<MoneyInput value={f.initial} onChange={(v) => set("initial", v || 0)} /></label>
+        {f.steps.map((s: any, i: number) => <label className="f" key={s.start}>Aporte desde {s.start}<MoneyInput value={s.monthly} onChange={(v) => setStep(i, v || 0)} /></label>)}
+        <label className="f">PGBL por mês<MoneyInput value={f.pgbl_monthly} onChange={(v) => set("pgbl_monthly", v || 0)} /></label>
+        <label className="f">Restituição anual reinvestida<MoneyInput value={f.restitution} onChange={(v) => set("restitution", v || 0)} /></label>
+        <label className="f">Gasto mensal<MoneyInput value={f.monthly_expense} onChange={(v) => set("monthly_expense", v || 0)} /></label>
         <label className="f">Idade hoje<input type="number" value={f.age_now} onChange={(e) => set("age_now", +e.target.value)} /></label>
         <label className="f">Idade do INSS<input type="number" value={f.inss_age} onChange={(e) => set("inss_age", +e.target.value)} /></label>
       </div>

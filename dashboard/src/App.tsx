@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api";
-import { ActivityBar, RunningContext, SyncBadge, useServerEvents } from "./components/Activity";
+import { RunningContext, SyncBadge, useServerEvents } from "./components/Activity";
 import ActionPlan from "./pages/ActionPlan";
 import Config from "./pages/Config";
 import Crypto from "./pages/Crypto";
-import Email from "./pages/Email";
+import Evaluate from "./pages/Evaluate";
 import Fiis from "./pages/Fiis";
+import Banks from "./pages/Banks";
 import IrBolsa from "./pages/IrBolsa";
 import Learn from "./pages/Learn";
 import Markets from "./pages/Markets";
@@ -15,13 +16,13 @@ import Overview from "./pages/Overview";
 import Portfolio from "./pages/Portfolio";
 import Projection from "./pages/Projection";
 import Taxes from "./pages/Taxes";
+import Videos from "./pages/Videos";
 import { toggleTheme, useTheme } from "./theme";
 
 type Entry = [to: string, label: string];
 const menus: [string, Entry[]][] = [
-  ["Mercado", [["/mercado", "Ações, FIIs e ETFs"], ["/fiis", "Nota de FIIs"], ["/cripto", "Cripto"], ["/noticias", "Notícias e vídeos"]]],
-  ["Planejar", [["/plano", "Plano de Ação"], ["/projecao", "Projeção 2046"]]],
-  ["Impostos", [["/impostos", "Impostos 2027"], ["/ir", "IR da bolsa"]]],
+  ["Mercado", [["/mercado", "Ações, FIIs e ETFs"], ["/fiis", "Nota de FIIs"], ["/cripto", "Cripto"], ["/noticias", "Notícias e vídeos"], ["/videos", "Vídeos transcritos"]]],
+  ["Planejar", [["/plano", "Plano de Ação"], ["/avaliar", "Avaliar ações"], ["/instituicoes", "Bancos e corretoras"], ["/projecao", "Projeção 2046"], ["/impostos", "Impostos 2027"], ["/ir", "IR da bolsa"]]],
 ];
 
 function Menu({ label, items }: { label: string; items: Entry[] }) {
@@ -56,13 +57,11 @@ export default function App() {
             <NavLink to="/aprender">Para iniciantes</NavLink>
             {menus.map(([label, items]) => <Menu key={label} label={label} items={items} />)}
             <NavLink to="/carteira">Carteira</NavLink>
-            <NavLink to="/email">E-mail</NavLink>
             <NavLink to="/config">Configurações</NavLink>
           </nav>
           <SyncBadge running={running} />
           <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}>{theme === "dark" ? "☀" : "☾"}</button>
         </div>
-        <ActivityBar running={running} />
       </header>
       <main>
         {health.isError && <p className="err">API fora do ar. Rode <code>analyzer serve</code> na pasta analyzer.</p>}
@@ -77,8 +76,11 @@ export default function App() {
           <Route path="/ir" element={<IrBolsa />} />
           <Route path="/cripto" element={<Crypto />} />
           <Route path="/noticias" element={<News />} />
+          <Route path="/videos" element={<Videos />} />
           <Route path="/impostos" element={<Taxes />} />
-          <Route path="/email" element={<Email />} />
+          <Route path="/avaliar" element={<Evaluate />} />
+          <Route path="/instituicoes" element={<Banks />} />
+          <Route path="/email" element={<Navigate to="/config?aba=email" replace />} />
           <Route path="/ia" element={<Navigate to="/config?aba=ia" replace />} />
           <Route path="/config" element={<Config />} />
         </Routes>

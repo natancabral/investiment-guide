@@ -12,7 +12,7 @@
         <string>serve</string>
     </array>
     <key>EnvironmentVariables</key>
-    <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home/bin</string></dict>
+    <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>StandardOutPath</key><string>/Users/natancabraldev/Development/projects/investiment-guide/logs/analyzer.out.log</string>

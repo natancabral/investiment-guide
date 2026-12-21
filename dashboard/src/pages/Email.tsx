@@ -31,7 +31,7 @@ export default function Email() {
   );
   return (
     <>
-      <h2>E-mail</h2>
+      <h3>E-mail</h3>
       <p className="sub">{data.accounts.length ? `Contas: ${data.accounts.map((a: any) => a.address).join(", ")}` : "Nenhuma conta conectada. Conecte em Investment Guide > Configuração, no menu do app."}</p>
       <p className="muted">Só são lidas mensagens dos remetentes abaixo (um endereço ou domínio por linha). Se a IA escolhida for na nuvem (Claude, OpenAI ou OpenRouter), o texto das newsletters é enviado a esse serviço.</p>
       <div className="row">

@@ -23,6 +23,9 @@ _pool: ConnectionPool | None = None
 def pool() -> ConnectionPool:
     global _pool
     if _pool is None:
+        from analyzer.migrate import migrate
+
+        migrate()  # schema em dia antes da primeira consulta deste processo
         _pool = ConnectionPool(database_url(), min_size=1, max_size=8, kwargs={"row_factory": dict_row},
                                open=True)
         atexit.register(_pool.close)

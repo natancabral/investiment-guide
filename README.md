@@ -61,7 +61,7 @@ As dependências são instaladas automaticamente. Para o `.rpm` no macOS, o scri
 | --- | --- | --- |
 | `analyzer/` | Python 3.13, FastAPI, APScheduler | Coleta RSS/YouTube/Copom, e-mail, mercado B3, Tesouro, macro, cripto, IA (Ollama/Claude), sinais, projeções, API |
 | `dashboard/` | React, Vite, TypeScript | 9 telas em http://localhost:36254 |
-| `db/migrations/` | Flyway + Postgres 16 | Schema único |
+| `db/migrations/` | Postgres 16 (aplicadas pelo analyzer, formato Flyway) | Schema único |
 | `config/` | YAML | `app.yaml` (intervalos, watchlist, perfil), `sources.yaml` (fontes e bloqueios) |
 
 ## App de desktop (Electron)

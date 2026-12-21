@@ -80,3 +80,13 @@ def summary() -> dict[str, dict]:
     except Exception as exc:
         log.warning("histórico longo indisponível: %s", exc)
         return {}
+
+
+def monthly_columns() -> dict[str, list[float]]:
+    """Retornos mensais por coluna (para a simulação do Plano de Ação); vazio se as fontes estiverem fora do ar."""
+    try:
+        df = monthly_returns()
+        return {k: [float(x) for x in df[k]] for k in ("cdi", "ipca", "ibov", "sp500_brl")}
+    except Exception as exc:
+        log.warning("histórico mensal indisponível: %s", exc)
+        return {}

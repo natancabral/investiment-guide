@@ -24,7 +24,10 @@ def video_id(url: str) -> str | None:
     return m.group(1) if m else None
 
 
-def captions(vid: str) -> tuple[str, str] | None:
+Segment = dict  # {"start": segundos, "dur": segundos, "text": str}
+
+
+def captions(vid: str) -> tuple[list[Segment], str] | None:
     from youtube_transcript_api import YouTubeTranscriptApi
 
     try:
@@ -32,11 +35,11 @@ def captions(vid: str) -> tuple[str, str] | None:
     except Exception as exc:
         log.info("sem legenda para %s: %s", vid, exc)
         return None
-    text = " ".join(s.text for s in fetched.snippets)
-    return text, fetched.language_code
+    segs = [{"start": round(s.start, 2), "dur": round(s.duration, 2), "text": s.text} for s in fetched.snippets]
+    return segs, fetched.language_code
 
 
-def whisper(url: str) -> tuple[str, str] | None:
+def whisper(url: str) -> tuple[list[Segment], str] | None:
     try:
         import yt_dlp
         from faster_whisper import WhisperModel
@@ -60,18 +63,24 @@ def whisper(url: str) -> tuple[str, str] | None:
             return None
         model = WhisperModel(cfg["whisper_model"], device="cpu", compute_type="int8")
         segments, info = model.transcribe(str(files[0]), language="pt", vad_filter=True)
-        return " ".join(s.text.strip() for s in segments), info.language
+        segs = [{"start": round(s.start, 2), "dur": round(s.end - s.start, 2), "text": s.text.strip()}
+                for s in segments]
+        return segs, info.language
 
 
-def transcribe(url: str) -> tuple[str, str, str] | None:
-    """Devolve (texto, idioma, origem) ou None."""
+def text_of(segments: list[Segment]) -> str:
+    return " ".join(" ".join(str(s["text"]).split()) for s in segments if str(s["text"]).strip())
+
+
+def transcribe(url: str) -> tuple[list[Segment], str, str] | None:
+    """Devolve (trechos com tempo, idioma, origem) ou None."""
     vid = video_id(url)
     if not vid:
         return None
     got = captions(vid)
-    if got:
+    if got and got[0]:
         return got[0], got[1], "captions"
     got = whisper(url)
-    if got:
+    if got and got[0]:
         return got[0], got[1], "whisper"
     return None

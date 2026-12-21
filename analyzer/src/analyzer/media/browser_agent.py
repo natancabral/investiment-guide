@@ -10,9 +10,12 @@ Só páginas públicas: sem login, sem burlar paywall ou CAPTCHA.
 from __future__ import annotations
 
 import asyncio
+import glob
 import hashlib
 import logging
+import os
 import re
+import sys
 from urllib.parse import urljoin, urlparse
 
 from pydantic import BaseModel
@@ -72,13 +75,30 @@ def _browser_llm():
     return ChatOllama(model=llm_model("ollama"), host=env("OLLAMA_BASE_URL") or cfg["base_url"])
 
 
+def _downloaded_chromium() -> str | None:
+    """Chromium que o app baixa com o Playwright quando não há Chrome no sistema. O browser-use não conhece
+    o formato novo das pastas do Playwright, então o caminho vai explícito; sem ele, o browser-use procura sozinho."""
+    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if sys.platform == "darwin":
+        base = base or os.path.expanduser("~/Library/Caches/ms-playwright")
+        pattern = "chromium-*/chrome-mac*/*.app/Contents/MacOS/*"
+    elif sys.platform == "win32":
+        base = base or os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright")
+        pattern = "chromium-*/chrome-win*/chrome.exe"
+    else:
+        base = base or os.path.expanduser("~/.cache/ms-playwright")
+        pattern = "chromium-*/chrome-linux*/chrome"
+    found = sorted(glob.glob(os.path.join(base, pattern)))
+    return found[-1] if found else None
+
+
 async def _agent_links(page_url: str, limit: int) -> list[Post]:
     from browser_use import Agent
     from browser_use.browser.profile import BrowserProfile
 
     task = (f"Abra {page_url}. Liste até {limit} artigos, posts ou vídeos mais recentes publicados no site, "
             "com título e URL absoluta. Não faça login, não preencha formulários e não clique em anúncios.")
-    agent = Agent(task=task, llm=_browser_llm(), browser_profile=BrowserProfile(headless=True),
+    agent = Agent(task=task, llm=_browser_llm(), browser_profile=BrowserProfile(headless=True, executable_path=_downloaded_chromium()),
                   output_model_schema=PostList, use_vision=False, use_judge=False)
     history = await agent.run(max_steps=12)
     result = history.final_result()

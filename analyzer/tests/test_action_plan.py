@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -51,7 +52,7 @@ def test_contracted_rate_ends_at_maturity():
     year = ap.date.today().year
     market = {"contracted": {"pre": {"rate": 0.14, "until": year + 2}}}
     pre = ap.yearly_rates(market, 4)["pre"][1]
-    assert pre[0] == pre[1] == pytest.approx(0.14 - ap.TREASURY_FEE)
+    assert pre[0] == pre[1] == pytest.approx(0.14 - ap.rules.value("custodia_tesouro"))
     assert pre[2] < pre[1]
 
 
@@ -101,3 +102,101 @@ def test_where_to_invest_follows_exterior_choice():
     products = ap.plan_products(a, ap.allocation(a))
     assert "exterior" in products and "cripto" in products
     assert ap.build(a, MARKET, [])["where"]["ranking"] == []
+
+
+def test_rules_parse_and_grounding():
+    from analyzer.planner import rules
+
+    loose = 'Aqui: {"key": "iof_remessa", "value": 0.011, "evidence": "IOF de 1,1% na remessa"} {"key": "x"} fim'
+    wrapped = '```json\n{"rules": [{"key": "isencao_acoes_mes", "value": 20000, "evidence": "até R$ 20 mil por mês"}]}\n```'
+    (iof,) = rules.parse(loose)
+    (exempt,) = rules.parse(wrapped)
+    assert rules.grounded(iof, "pct") and rules.grounded(exempt, "brl")
+    assert not rules.grounded(rules.RuleCheck(key="iof_remessa", value=0.035, evidence="IOF de 1,1%"), "pct")
+    assert not rules.plausible(0.15, 0.9, "pct") and rules.plausible(0.15, 0.175, "pct")
+
+
+def test_rules_from_table_change_the_plan():
+    a = ap.Answers("moderado", horizon_years=5, initial=100_000)
+    base = ap.build(a, MARKET, [])["projection"][-1]["base"]
+    taxed = ap.build(a, {**MARKET, "rules": {"ir_rf_long": 0.30}}, [])["projection"][-1]["base"]
+    assert taxed < base
+    assert ap.rules.value("ir_rf_long") == 0.15  # fora do cálculo volta ao padrão
+
+
+def test_high_real_rate_moves_stocks_to_ipca():
+    a = ap.Answers("moderado", horizon_years=10)
+    plain = ap.allocation(a)
+    high = ap.allocation(a, {"contracted": {"ipca": {"rate": 0.08, "until": 2035}}})
+    low = ap.allocation(a, {"contracted": {"ipca": {"rate": 0.03, "until": 2035}}})
+    assert high["ipca"] > plain["ipca"] > low["ipca"] and high["acoes"] < plain["acoes"] < low["acoes"]
+    assert sum(high.values()) == pytest.approx(1, abs=0.001)
+
+
+def test_future_contributions_do_not_get_todays_rate():
+    year = ap.date.today().year
+    market = {"contracted": {"pre": {"rate": 0.20, "until": year + 10}}}
+    a = ap.Answers("conservador", horizon_years=10, monthly=1_000, exterior="nao")
+    w = {"pre": 1.0}
+    rows = ap.project(a, w, market)
+    locked_all = ap.simulate_class("pre", 0, 1_000, ap.yearly_rates(market, 10)["pre"][1])
+    assert rows[-1]["base"] < locked_all[-1][2]
+
+
+def test_monte_carlo_gives_ordered_bands():
+    import numpy as np
+
+    rng = np.random.default_rng(1)
+    n = 240
+    monthly = {"cdi": list(0.008 + rng.normal(0, 0.001, n)), "ipca": list(0.004 + rng.normal(0, 0.002, n)),
+               "ibov": list(0.01 + rng.normal(0, 0.06, n)), "sp500_brl": list(0.01 + rng.normal(0, 0.05, n))}
+    a = ap.Answers("arrojado", horizon_years=10, initial=10_000, monthly=500)
+    mc = ap.monte_carlo(a, ap.allocation(a), {**MARKET, "monthly": monthly}, paths=300)
+    last = mc["years"][-1]
+    assert last["p10"] < last["p50"] < last["p90"] and 0 <= mc["prob_real_gain"] <= 1
+
+
+def _bond(name, maturity, rate):
+    return {"bond": name, "maturity": maturity, "buy_rate": rate, "buy_price": 1000, "date": "2026-12-18"}
+
+
+def test_stress_matches_zero_coupon_math():
+    year = ap.date.today().year
+    bond = {"rate": 0.07, "until": year + 19, "maturity": f"{year + 19}-05-15"}
+    drop = ap.bond_shock(bond, 0.015)
+    assert drop == pytest.approx((1.07 / 1.085) ** ap.years_left(bond) - 1)
+    out = {s["name"]: s["drop"] for s in ap.stress({"acoes": 0.5, "selic": 0.5}, 0.0, {})}
+    assert out["Crise na bolsa"] == pytest.approx(-0.25) and out["Alta de juros"] == 0
+
+
+def test_drop_limit_shortens_bond_then_moves_to_selic():
+    year = ap.date.today().year
+    bonds = [_bond("Tesouro IPCA+ " + str(y), f"{y}-05-15", 7.2) for y in (year + 3, year + 9, year + 19)]
+    market = {**MARKET, "bonds": bonds,
+              "contracted": {"ipca": {"rate": 0.072, "until": year + 19, "maturity": f"{year + 19}-05-15"}}}
+    free = ap.build(ap.Answers("moderado", horizon_years=20, initial=10_000), market, [])
+    for limit in (0.15, 0.08):
+        out = ap.build(ap.Answers("moderado", horizon_years=20, initial=10_000, max_drop=limit), market, [])
+        assert -min(s["drop"] for s in out["stress"]) <= limit + 1e-3
+        assert out["fit"]["before"] > limit and out["fit"]["changes"][0].startswith("Trocamos o IPCA+")
+        assert not any(i["name"] == f"Tesouro IPCA+ {year + 19}" for i in out["today"])
+    assert free["fit"] is None
+
+
+def test_warnings_for_missing_reserve_exterior_and_single_paper_fii():
+    a = ap.Answers("moderado", horizon_years=10, exterior="nao")
+    items = [{"asset_class": "fiis", "name": "MXRF11"}]
+    text = " ".join(ap.warnings(a, {"fiis": 0.1, "selic": 0.9}, {}, items))
+    assert "reserva" in text and "exterior" in text and "Só um FII" in text and "papel" in text
+
+
+def test_fiis_are_picked_by_kind_not_by_data_sector():
+    fiis = [{"symbol": s, "score": sc, "zone": "neutro", "sector": "Real Estate"}
+            for s, sc in (("MXRF11", 50), ("KNCR11", 40), ("HGLG11", 30))]
+    assert [f["symbol"] for f in ap.pick_fiis(fiis, 2)] == ["MXRF11", "HGLG11"]
+
+
+def test_drawdown_ignores_contributions():
+    value = np.array([[100.0, 200.0, 150.0, 250.0]])
+    contrib = np.array([100.0, 100.0, 0.0, 100.0])
+    assert ap.max_drawdown(value, contrib)[0] == pytest.approx(0.25)

@@ -15,7 +15,6 @@ export default function EvaluateStocks() {
   const submit = (e: FormEvent) => { e.preventDefault(); run.mutate(text); };
   return (
     <>
-      <h3>Avaliar ações que eu sugerir</h3>
       <form className="row" onSubmit={submit}>
         <input style={{ flex: 1, minWidth: 260 }} required value={text} onChange={(e) => setText(e.target.value)} placeholder="PETR4, VALE3, ITUB4 (até 10, separadas por vírgula)" aria-label="Códigos das ações" />
         <button disabled={run.isPending}>{run.isPending ? "Avaliando…" : "Vale a pena?"}</button>

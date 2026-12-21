@@ -1,4 +1,4 @@
-# Fontes de notícias e vídeos. Lido pelo news-collector (Java) e pelo analyzer.
+# Fontes de notícias e vídeos. Lido pelo coletor do analyzer.
 # feed_ignores_robots: só o feed_url (nunca as páginas) deixa de consultar o robots.txt.
 # kind: rss | youtube | html (página sem feed: lida pelo browser agent) | official (JSON oficial)
 # Feeds conferidos em 18/12/2026 (HTTP 200 com itens), salvo onde indicado.

@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api, type NewsItem } from "../api";
 import Zone from "../components/Zone";
 import { SkNews, SkTable } from "../components/Skeleton";
@@ -40,11 +41,12 @@ export default function News() {
             {n.sentiment_label && <> · <Zone zone={n.sentiment_label} /></>}{n.horizon && n.horizon !== "indefinido" && <> · horizonte {n.horizon}</>}</div>
           {n.summary ? <p>{n.summary}</p> : <p className="muted">{n.status === "new" ? "Aguardando análise." : n.status === "skipped" ? "Sem texto para analisar." : n.status === "failed" ? "A análise falhou." : ""}</p>}
           {n.thesis && <p><b>Tese:</b> {n.thesis}</p>}
-          <div>{n.tickers.map((t) => <span className="tag" key={t}>{t}</span>)}{n.model && <span className="muted"> {n.provider}:{n.model}</span>}</div>
+          <div>{n.tickers.map((t) => <span className="tag" key={t}>{t}</span>)}{n.model && <span className="muted"> {n.provider}:{n.model}</span>}
+            {n.has_transcript && <> · <Link to={`/videos?v=${n.id}`}>Ler transcrição</Link></>}</div>
         </div>
       ))}
       </div>
-      {news.data?.length === 0 && <p className="muted">Nada ainda. O coletor Java grava aqui a cada ciclo.</p>}
+      {news.data?.length === 0 && <p className="muted">Nada ainda. O coletor de notícias grava aqui a cada ciclo.</p>}
     </>
   );
 }

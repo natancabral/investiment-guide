@@ -13,6 +13,7 @@ from analyzer.mail import service as mail
 from analyzer.market import b3, institutions, macro, tesouro
 from analyzer.media import browser_agent
 from analyzer.nlp import digest, pipeline
+from analyzer.planner import rules as plan_rules
 from analyzer.signals import service as signals
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,21 @@ def job_fees(min_days: float = 7) -> None:
         run.add(institutions.update_fees())
 
 
+def job_plan_rules(force: bool = False) -> None:
+    """Regras e impostos do Plano de Ação: confere as que passaram de 7 dias (no máximo uma tentativa a cada 12 h)."""
+    if force:
+        with db.track("plan_rules") as run:
+            run.add(plan_rules.refresh(force=True))
+        return
+    if not plan_rules.stale(plan_rules.rows()):
+        return
+    last = db.fetch_one("SELECT max(started_at) AS t FROM runs WHERE job = 'plan_rules'")
+    if last and last["t"] and (datetime.now(UTC) - last["t"]).total_seconds() < 12 * 3600:
+        return
+    with db.track("plan_rules") as run:
+        run.add(plan_rules.refresh())
+
+
 def job_institution_suggestions(min_days: float = 30, manual: bool = False) -> None:
     """Claude com busca na web sugere instituições novas. Mensal; sem Claude, o ciclo só pula."""
     if _ran_recently("institution_suggestions", min_days * 24):
@@ -90,9 +106,14 @@ def job_institution_suggestions(min_days: float = 30, manual: bool = False) -> N
 
 
 def job_digest() -> None:
+    """Roda 4x ao dia (digest_cron). O e-mail sai só no primeiro resumo do dia, para não lotar a caixa."""
     with db.track("digest") as run:
         run.add(digest.generate())
-    mail.send_digest()
+    today = db.fetch_one(
+        "SELECT count(*) AS n FROM digests "
+        "WHERE (created_at AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date")
+    if today and today["n"] <= 1:
+        mail.send_digest()
 
 
 def job_email() -> None:
@@ -104,7 +125,7 @@ def job_email() -> None:
 
 def cycle() -> None:
     """Um ciclo completo. Falha de um job não impede os outros."""
-    for job in (job_market, job_crypto, job_signals, job_email, job_news, job_html_sources, job_fees,
+    for job in (job_market, job_crypto, job_signals, job_email, job_news, job_html_sources, job_fees, job_plan_rules,
                 job_institution_suggestions):
         try:
             job()
@@ -114,4 +135,5 @@ def cycle() -> None:
 
 JOBS = {"collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
         "digest": job_digest, "fees": lambda: job_fees(0),
+        "plan_rules": lambda: job_plan_rules(force=True),
         "institution_suggestions": lambda: job_institution_suggestions(0, manual=True), "cycle": cycle}

@@ -6,7 +6,9 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
+import unicodedata
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -43,7 +45,9 @@ from analyzer.jobs import JOBS
 from analyzer.mail import accounts as mail_accounts
 from analyzer.mail import service as mail
 from analyzer.market import cotahist, fii_screener, institutions, long_history, macro, tesouro
+from analyzer.media import transcript
 from analyzer.planner import action_plan, evaluate, ir_bolsa, projection, rebalance, tax
+from analyzer.planner import rules as plan_rules
 from analyzer.portfolio import importer
 from analyzer.signals.service import latest_signals
 
@@ -248,7 +252,8 @@ def news(category: str | None = None, source: str | None = None, ticker: str | N
     rows = db.fetch_all(f"""
         SELECT a.id, a.kind, a.title, a.url, a.published_at, a.collected_at, a.status, s.slug AS source_slug,
                s.name AS source, s.category, s.preferred, an.summary, an.sentiment, an.sentiment_label,
-               an.finbert_label, an.tickers, an.thesis, an.horizon, an.provider, an.model
+               an.finbert_label, an.tickers, an.thesis, an.horizon, an.provider, an.model,
+               EXISTS (SELECT 1 FROM video_transcripts t WHERE t.article_id = a.id) AS has_transcript
         FROM articles a JOIN sources s ON s.slug = a.source_slug
         LEFT JOIN article_analyses an ON an.article_id = a.id
         WHERE {' AND '.join(where)}
@@ -266,6 +271,83 @@ def news_sentiment(days: int = 14) -> list[dict]:
         WHERE an.analyzed_at > now() - make_interval(days => %s) GROUP BY s.name, s.preferred
         ORDER BY s.preferred DESC, n DESC""", (days,))
     return [{**r, "avg_sentiment": _f(r["avg_sentiment"])} for r in rows]
+
+
+@router.get("/videos")
+def videos(q: str | None = None, source: str | None = None, limit: int = Query(100, le=500)) -> dict:
+    """Vídeos já transcritos (mais novos primeiro); `q` procura no título e no texto da transcrição."""
+    where, params = ["1=1"], []
+    if source:
+        where.append("s.slug = %s")
+        params.append(source)
+    if q and q.strip():
+        where.append("(a.title ILIKE %s OR t.text ILIKE %s)")
+        params += [f"%{q.strip()}%"] * 2
+    rows = db.fetch_all(f"""
+        SELECT a.id, a.title, a.url, a.published_at, a.collected_at, s.slug AS source_slug, s.name AS source,
+               t.origin, t.language, length(t.text) AS chars, t.created_at AS transcribed_at,
+               an.summary, an.sentiment_label, an.tickers
+        FROM video_transcripts t JOIN articles a ON a.id = t.article_id JOIN sources s ON s.slug = a.source_slug
+        LEFT JOIN article_analyses an ON an.article_id = a.id
+        WHERE {' AND '.join(where)}
+        ORDER BY coalesce(a.published_at, a.collected_at) DESC LIMIT %s""", (*params, limit))
+    channels = db.fetch_all("""
+        SELECT s.slug, s.name, count(t.article_id) AS transcribed,
+               count(*) FILTER (WHERE a.status = 'new' OR (a.status = 'failed' AND a.attempts < 3)) AS waiting
+        FROM articles a JOIN sources s ON s.slug = a.source_slug
+        LEFT JOIN video_transcripts t ON t.article_id = a.id
+        WHERE a.kind = 'video' GROUP BY s.slug, s.name ORDER BY s.name""")
+    iso = lambda v: v.isoformat() if v else None  # noqa: E731
+    return {"items": [{**r, "tickers": r["tickers"] or [], "published_at": iso(r["published_at"]),
+                       "collected_at": iso(r["collected_at"]), "transcribed_at": iso(r["transcribed_at"])}
+                      for r in rows],
+            "channels": channels}
+
+
+def _transcript(article_id: int) -> dict:
+    r = db.fetch_one("""
+        SELECT a.id, a.title, a.url, a.published_at, s.name AS source, t.origin, t.language, t.text, t.segments,
+               t.markdown, an.summary, an.sentiment_label, an.tickers, an.thesis, an.horizon
+        FROM video_transcripts t JOIN articles a ON a.id = t.article_id JOIN sources s ON s.slug = a.source_slug
+        LEFT JOIN article_analyses an ON an.article_id = a.id WHERE a.id = %s""", (article_id,))
+    if not r:
+        raise HTTPException(404, "vídeo sem transcrição")
+    if not r["markdown"]:  # transcrição de antes do Markdown: monta uma vez e guarda
+        r["markdown"] = transcript.to_markdown(title=r["title"], url=r["url"], source=r["source"],
+                                               published_at=r["published_at"], origin=r["origin"],
+                                               language=r["language"], segments=r["segments"], text=r["text"])
+        db.execute("UPDATE video_transcripts SET markdown = %s WHERE article_id = %s", (r["markdown"], article_id))
+    r["paragraphs"] = transcript.paragraphs(r["segments"], r["text"])
+    return r
+
+
+@router.get("/videos/{article_id}")
+def video_detail(article_id: int) -> dict:
+    r = _transcript(article_id)
+    return {k: v for k, v in r.items() if k not in ("text", "segments")} | {
+        "published_at": r["published_at"].isoformat() if r["published_at"] else None,
+        "tickers": r["tickers"] or [], "has_srt": bool(r["segments"])}
+
+
+def _download_name(title: str, ext: str) -> str:
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    return (re.sub(r"[^A-Za-z0-9]+", "-", plain).strip("-").lower()[:80] or "video") + ext
+
+
+@router.get("/videos/{article_id}/transcript.md")
+def video_markdown(article_id: int) -> Response:
+    r = _transcript(article_id)
+    return Response(r["markdown"], media_type="text/markdown; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{_download_name(r["title"], ".md")}"'})
+
+
+@router.get("/videos/{article_id}/transcript.srt")
+def video_srt(article_id: int) -> Response:
+    r = _transcript(article_id)
+    if not r["segments"]:
+        raise HTTPException(404, "transcrição antiga, sem os tempos de cada trecho")
+    return Response(transcript.to_srt(r["segments"]), media_type="application/x-subrip; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{_download_name(r["title"], ".srt")}"'})
 
 
 @router.get("/sources")
@@ -336,6 +418,7 @@ class ActionPlanIn(BaseModel):
     exterior_via: str = Field("b3", pattern="^(b3|fora)$")
     cripto: bool = False
     drop_reaction: str = Field("espero", pattern="^(vendo|espero|compro)$")
+    max_drop: float | None = Field(None, ge=0.01, le=0.6)
     gross_income: float = Field(0, ge=0)
 
 
@@ -350,7 +433,8 @@ def _plan_market(horizon_years: int) -> dict:
     for cls, kind in (("ipca", "IPCA+"), ("pre", "Prefixado")):
         bond = action_plan.pick_bond(bonds, kind, end)
         if bond:
-            contracted[cls] = {"rate": bond["buy_rate"] / 100, "until": int(bond["maturity"][:4])}
+            contracted[cls] = {"rate": bond["buy_rate"] / 100, "until": int(bond["maturity"][:4]),
+                               "maturity": bond["maturity"]}
     wl = app_config()["market"]["watchlist"]
     signals = {s["symbol"]: s for s in latest_signals()}
 
@@ -366,6 +450,8 @@ def _plan_market(horizon_years: int) -> dict:
         "focus_selic": {year: v for (name, year), v in focus.items() if name == "Selic"},
         "contracted": contracted,
         "history": long_history.summary(),
+        "monthly": long_history.monthly_columns(),
+        "selic_now": (latest.get("selic_meta") or {}).get("value", 0) / 100 or None,
         "bonds": bonds,
         "acoes": candidates("acoes"),
         "fiis": candidates("fiis"),
@@ -373,6 +459,7 @@ def _plan_market(horizon_years: int) -> dict:
         "price_date": max((q["date"] for q in quotes_now.values() if q), default=None),
         "usdbrl": latest.get("usdbrl_ptax", {}).get("value"),
         "institutions": institutions.overview()["institutions"],
+        "rules": plan_rules.current(),
     }
 
 
@@ -381,6 +468,75 @@ def action_plan_run(body: ActionPlanIn) -> dict:
     market = _plan_market(body.horizon_years)
     out = action_plan.build(action_plan.Answers(**body.model_dump()), market, importer.latest_positions())
     return {**out, "price_date": market["price_date"], "disclaimer": DISCLAIMER}
+
+
+PLAN_EXPLAIN_SYSTEM = """Você explica, em português simples, por que um plano de investimentos educacional saiu assim.
+Use SÓ os números do bloco <dados>; não invente taxas, previsões nem nomes de ativos. Não recomende comprar
+ou vender nada específico e não prometa ganhos. Em 3 parágrafos curtos: (1) como está o Brasil agora (Selic,
+inflação, juro real, o que o Focus espera e o que as notícias mostram); (2) por que a carteira tem essa divisão
+e o que mudou por causa do cenário; (3) o que pode dar errado e o que as probabilidades da simulação dizem.
+Termine lembrando que é um simulador educacional e não uma recomendação."""
+
+
+@router.post("/plan/explain")
+def action_plan_explain(body: ActionPlanIn) -> dict:
+    """Texto da IA sobre o cenário do Brasil e o plano. Os números vêm do cálculo; a IA só explica."""
+    from analyzer.llm.providers import provider_for
+
+    market = _plan_market(body.horizon_years)
+    out = action_plan.build(action_plan.Answers(**body.model_dump()), market, [])
+    latest = macro.latest()
+    news = db.fetch_all(
+        "SELECT a.title, coalesce(an.summary, '') AS summary FROM articles a "
+        "LEFT JOIN article_analyses an ON an.article_id = a.id "
+        "WHERE coalesce(a.published_at, a.collected_at) > now() - interval '10 days' "
+        "AND (a.title || ' ' || coalesce(an.summary, '')) ~* "
+        "'selic|copom|infla|ipca|fiscal|juros|imposto|tribut|d[oó]lar|c[aâ]mbio|ibovespa|tesouro' "
+        "ORDER BY coalesce(a.published_at, a.collected_at) DESC LIMIT 12")
+    mc = out["monte_carlo"]
+    data = {
+        "selic_hoje": (latest.get("selic_meta") or {}).get("value"),
+        "ipca_12m": (latest.get("ipca_12m") or {}).get("value"),
+        "dolar": (latest.get("usdbrl_ptax") or {}).get("value"),
+        "focus_e_longo_prazo": out["macro_path"][:5],
+        "titulos_de_hoje": market["contracted"],
+        "perfil": body.profile, "prazo_anos": body.horizon_years,
+        "carteira": {x["label"]: x["weight"] for x in out["allocation"]},
+        "ajuste_pelo_cenario": (out["market_note"] or {}).get("text"),
+        "queda_maxima_que_aguenta": body.max_drop,
+        "ajuste_a_queda_maxima": out["fit"],
+        "testes_de_estresse": [{"cenario": x["detail"], "queda": x["drop"]} for x in out["stress"]],
+        "projecao_final": out["projection"][-1],
+        "simulacao": None if not mc else {"chance_de_ganhar_da_inflacao": mc["prob_real_gain"],
+                                          "chance_de_perder_dinheiro": mc["prob_nominal_loss"],
+                                          "ultimo_ano_em_dinheiro_de_hoje": mc["years"][-1],
+                                          "maior_queda_no_caminho": mc["max_drop"]},
+        "regras": {r.key: market["rules"].get(r.key) for r in plan_rules.RULES},
+    }
+    news_text = "\n".join(f"- {n['title']}: {n['summary'][:300]}" for n in news)
+    prompt = f"<dados>\n{json.dumps(data, ensure_ascii=False, default=str)}\n</dados>\n<noticias>\n{news_text}\n</noticias>"
+    provider = provider_for("digest")
+    try:
+        text = provider.write(PLAN_EXPLAIN_SYSTEM, prompt)
+    except Exception as exc:
+        raise HTTPException(502, f"nenhuma IA respondeu: {exc}") from exc
+    return {"text": text.strip(), "provider": provider.name, "model": provider.model, "news": len(news)}
+
+
+@router.get("/plan/rules")
+def plan_rules_list() -> dict:
+    """Regras, impostos e custos do Plano de Ação, com a data da última conferência e as mudanças."""
+    return {"rules": plan_rules.rows(), "changes": plan_rules.changes(), "stale_days": plan_rules.STALE_DAYS}
+
+
+@router.post("/plan/rules/refresh")
+def plan_rules_refresh() -> dict:
+    """Confere agora todas as regras automáticas (fontes, notícias e RSS)."""
+    try:
+        changed = plan_rules.refresh(force=True)
+    except Exception as exc:
+        raise HTTPException(502, f"não foi possível conferir as regras: {exc}") from exc
+    return {"changed": changed, **plan_rules_list()}
 
 
 class EvaluateIn(BaseModel):
@@ -684,7 +840,7 @@ def run_job(job: str) -> dict:
 
 @router.get("/events")
 async def events():
-    """SSE: avisa o dashboard quais jobs estão rodando (Python, Java ou Node) e quando um termina,
+    """SSE: avisa o dashboard quais jobs estão rodando e quando um termina,
     para ele mostrar o indicador de atualização e recarregar os dados."""
 
     async def gen():
