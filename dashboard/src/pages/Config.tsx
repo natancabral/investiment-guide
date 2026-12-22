@@ -5,6 +5,7 @@ import { api, type RunRow } from "../api";
 import { errorText, KeyField, useConfig, useSave } from "../components/settings";
 import Trace from "../components/Trace";
 import YoutubeList from "../components/YoutubeList";
+import Backup from "../components/Backup";
 import Ai from "./Ai";
 import Email from "./Email";
 import { SkTable } from "../components/Skeleton";
@@ -53,6 +54,7 @@ const TABS: Tab[] = [
   { id: "email", label: "E-mail", icon: "✉", what: "Quais remetentes ler, notas de corretagem para importar na carteira e envio do resumo diário.", Panel: Email },
   { id: "ia", label: "IA", icon: "✦", what: "Qual IA escreve os resumos e analisa as notícias: local (Ollama) ou na nuvem, com as chaves.", Panel: Ai },
   { id: "youtube", label: "Canais e vídeos", icon: "▶", what: "Canais do YouTube acompanhados e os vídeos transcritos para a análise.", Panel: YoutubeList },
+  { id: "backup", label: "Backup", icon: "⇅", what: "Exportar e importar todos os dados (JSON ou SQL): transcrições, análises, regras, taxas, compras e configurações.", Panel: Backup },
   { id: "execucoes", label: "Execuções", icon: "↻", what: "Histórico dos jobs: o que rodou, quando, quantos itens e se deu erro.", Panel: Runs },
   { id: "trace", label: "Trace", icon: "⌕", what: "Registro detalhado de cada chamada, para investigar quando algo não funciona.", Panel: Trace },
 ];

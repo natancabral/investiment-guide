@@ -19,11 +19,11 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from analyzer import DISCLAIMER, db, trace
+from analyzer import DISCLAIMER, backup, db, trace
 from analyzer.collector import youtube_list
 from analyzer.config import (
     PROVIDERS,
@@ -946,6 +946,36 @@ def put_config(cfg: ConfigIn) -> dict:
         db.execute("INSERT INTO settings (key, value, updated_at) VALUES (%s, %s, now()) "
                    "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (key, db.json(value)))
     return get_config()
+
+
+@router.get("/backup")
+def backup_summary() -> dict:
+    return backup.summary()
+
+
+@router.get("/backup/export")
+def backup_export(format: Literal["json", "sql"] = "json", market: bool = True) -> StreamingResponse:
+    """Baixa todos os dados (transcrições, análises, regras, taxas, compras…); sem chaves nem senhas."""
+    stamp = date.today().isoformat()
+    gen = backup.export_json(market) if format == "json" else backup.export_sql(market)
+    media = "application/json" if format == "json" else "application/sql"
+    if trace.enabled():
+        trace.record("config", f"backup exportado ({format})", detail={"dados de mercado": market})
+    return StreamingResponse((c.encode() for c in gen), media_type=f"{media}; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="investiment-guide-{stamp}.{format}"'})
+
+
+@router.post("/backup/import")
+async def backup_import(file: UploadFile, mode: Literal["merge", "replace"] = "merge") -> dict:
+    content = await file.read()
+    try:
+        result = await asyncio.to_thread(backup.import_backup, content, file.filename or "", mode)
+    except backup.BackupError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if trace.enabled():
+        trace.record("config", f"backup importado ({result['format']}, {mode})",
+                     detail={"inseridas": result["inserted"], "puladas": result["skipped"]})
+    return result
 
 
 def _youtube_state() -> dict:
