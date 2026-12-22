@@ -4,7 +4,9 @@
 
 <h1 align="center">Investiment Guide</h1>
 
-<p align="center">Versão 0.1.0 · macOS, Windows 64 bits, Linux (.deb e .rpm)</p>
+<p align="center">macOS · Windows 64 bits · Linux (.deb e .rpm)</p>
+
+<p align="center"><a href="https://github.com/natancabral/investiment-guide/releases/latest"><strong>⬇ Baixar a última versão</strong></a></p>
 
 Plataforma local de acompanhamento de investimentos (análise **educacional**, sem envio de ordens).
 
@@ -16,32 +18,18 @@ Plataforma local de acompanhamento de investimentos (análise **educacional**, s
   <img src="docs/images/planejar.webp" alt="Tela Planejar: divisão da carteira por tipo de investimento e o que comprar hoje" width="900">
 </p>
 
-## Instalar e rodar
+## Instalar
 
-Baixe o projeto e abra o arquivo do seu sistema:
+Baixe o instalador do seu sistema na página de [Releases](https://github.com/natancabral/investiment-guide/releases/latest):
 
-| Sistema | Como abrir |
-| --- | --- |
-| macOS | duplo clique em `start.command` |
-| Windows | duplo clique em `start.cmd` |
-| Linux | `./start.sh` |
-
-Ou, com o Node.js 22.12+ instalado:
-
-```bash
-npm start
-```
-
-Esse comando instala as dependências, compila o dashboard e abre o app. Na primeira abertura, o assistente instala o que faltar (Docker Desktop, uv/Python 3.13, Deno, Ollama).
-
-### Instalar a partir do pacote gerado
-
-| Sistema | Arquivo em `desktop/release/` | Instalação |
+| Sistema | Arquivo | Instalação |
 | --- | --- | --- |
-| macOS | `Investiment Guide-0.1.0-<arch>.dmg` | arraste o app para Aplicativos. Sem assinatura: se o macOS bloquear, libere em Ajustes › Privacidade e Segurança |
-| Windows | `investiment-guide-desktop-0.1.0-win-x64.exe` | execute o instalador |
-| Debian/Ubuntu | `investiment-guide-desktop-0.1.0-linux-amd64.deb` | `sudo apt install ./<arquivo>.deb` |
-| Fedora/RHEL | `investiment-guide-desktop-0.1.0-linux-x86_64.rpm` | `sudo dnf install ./<arquivo>.rpm` |
+| macOS | `.dmg` | arraste o app para Aplicativos. Sem assinatura: se o macOS bloquear, libere em Ajustes › Privacidade e Segurança |
+| Windows | `.exe` | execute o instalador |
+| Debian/Ubuntu | `.deb` | `sudo apt install ./<arquivo>.deb` |
+| Fedora/RHEL | `.rpm` | `sudo dnf install ./<arquivo>.rpm` |
+
+Na primeira abertura, o assistente instala o que faltar (Docker Desktop, uv/Python 3.13, Deno, Ollama).
 
 ## Gerar o build
 
