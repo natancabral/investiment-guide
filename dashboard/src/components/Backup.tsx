@@ -14,7 +14,7 @@ type ImportResult = {
 const LABELS: Record<string, string> = {
   articles: "Notícias e vídeos", video_transcripts: "Transcrições", article_analyses: "Análises da IA",
   digests: "Resumos diários", plan_rules: "Regras do plano", plan_rule_changes: "Histórico das regras",
-  plan_snapshots: "Planos mensais", purchases: "Compras", price_alerts: "Alertas", alert_events: "Disparos de alertas",
+  plan_snapshots: "Planos mensais", plan_runs: "Histórico de planos", purchases: "Compras", price_alerts: "Alertas", alert_events: "Disparos de alertas",
   institutions: "Bancos e corretoras", institution_fees: "Taxas das instituições", institution_suggestions: "Sugestões de taxas",
   settings: "Configurações", sources: "Fontes", portfolio_positions: "Carteira", email_documents: "Notas por e-mail",
   signals: "Sinais", backtests: "Backtests", fundamentals: "Fundamentos", runs: "Execuções",

@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Area, CartesianGrid, ComposedChart, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, brl, num, pct, post } from "../api";
@@ -11,6 +11,7 @@ import { Link } from "react-router-dom";
 import MoneyInput from "../components/MoneyInput";
 import PlanRules from "../components/PlanRules";
 import ExportMenu from "../components/ExportMenu";
+import PlanHistory, { type PlanRun } from "../components/PlanHistory";
 
 interface Hist { since: string; until: string; nominal: number; real: number; volatility: number; max_drop: number; worst_12m: number; best_12m: number; window_years: number; p10: number; p50: number; p90: number }
 interface Plan {
@@ -22,7 +23,7 @@ interface Plan {
   history: Record<string, Hist>;
   pgbl: { limit_year: number; refund_year: number; marginal: number; monthly?: number; used?: boolean; final_with?: number; final_without?: number; gain?: number } | null;
   portfolio: { have: number; ignored: number; groups: { group: string; target: number; before: number; after: number; buy: number }[] } | null;
-  fii_paper_share: number; fii_etf_share?: number; rules_unchecked?: number;
+  fii_paper_share: number; fii_etf_share?: number; rules_unchecked?: number; run_id?: number | null;
   ai: { error?: string; adjust?: Record<string, number>; applied?: Record<string, number> | null; before?: Record<string, number>;
     reasons?: { classe: string; motivo: string; dado: string; ia?: string }[]; summary?: string; provider?: string; model?: string; news?: number;
     views?: { provider: string; model?: string; adjust?: Record<string, number>; summary?: string; error?: string }[];
@@ -65,6 +66,15 @@ const EMPTY = {
   ai_providers: [] as string[],
 };
 type Form = typeof EMPTY;
+/** Respostas enviadas ao /plan (guardadas no histórico) de volta para o formulário */
+const fromBody = (b: Record<string, any>): Form => ({
+  ...EMPTY, ...Object.fromEntries(Object.entries(b).filter(([k]) => k in EMPTY)),
+  has_initial: b.initial > 0 ? "sim" : "nao", initial: b.initial > 0 ? b.initial : EMPTY.initial,
+  reserve: b.reserve ? "sim" : "nao", reserve_pct: b.reserve_pct == null ? "" : Math.round(b.reserve_pct * 100),
+  max_drop: b.max_drop == null ? "nao_sei" : String(Math.round(b.max_drop * 100)), cripto: b.cripto ? "sim" : "nao",
+  gross_income: b.gross_income || "", pgbl: b.pgbl ? "sim" : "nao", use_portfolio: b.use_portfolio === false ? "nao" : "sim",
+  ai: b.ai ? "sim" : "nao", ai_providers: b.ai_providers ?? [],
+});
 
 const saved = (): Form => {
   try { return { ...EMPTY, ...JSON.parse(localStorage.getItem(STORAGE) ?? "{}") }; } catch { return EMPTY; }
@@ -76,8 +86,9 @@ const riskClass = (r: string) => (r === "baixo" ? "positivo" : r === "médio" ? 
 const Risk = ({ r }: { r: string }) => <span className={`pill ${riskClass(r)}`}>risco {r}</span>;
 
 function SavePlan({ p, answers }: { p: Plan; answers: unknown }) {
-  const save = useMutation({ mutationFn: () => post<{ id: number; alerts_created: number }>("/plan/snapshot", {
-    answers, allocation: p.allocation.map((a) => ({ asset_class: a.asset_class, weight: a.weight })), monthly: p.monthly,
+  const qc = useQueryClient();
+  const save = useMutation({ onSuccess: () => qc.invalidateQueries({ queryKey: ["plan-runs"] }), mutationFn: () => post<{ id: number; alerts_created: number }>("/plan/snapshot", {
+    answers, run_id: p.run_id ?? null, allocation: p.allocation.map((a) => ({ asset_class: a.asset_class, weight: a.weight })), monthly: p.monthly,
     fii_symbols: [...new Set([...p.today, ...p.monthly].filter((i) => i.asset_class === "fiis").map((i) => i.name))],
     ipca_bond: p.bond_risk?.find((b) => b.bond.startsWith("Tesouro IPCA+")) ? { bond: p.bond_risk.find((b) => b.bond.startsWith("Tesouro IPCA+"))!.bond } : null,
   }) });
@@ -109,14 +120,23 @@ export default function ActionPlan() {
     ...body, ai: ai === "sim", ai_providers: ai === "sim" ? ai_providers : [], pgbl: pgbl === "sim" && Number(gross_income) > 0, use_portfolio: use_portfolio === "sim", max_drop: max_drop === "" || max_drop === "nao_sei" ? null : +max_drop / 100, initial: has_initial === "sim" ? body.initial : 0, cripto: cripto === "sim", reserve: reserve === "sim",
     reserve_pct: reserve_pct === "" ? null : reserve_pct / 100, gross_income: gross_income || 0,
   });
-  const plan = useMutation({ mutationFn: (form: Form) => post<Plan>("/plan", toBody(form)) });
+  const qc = useQueryClient();
+  // plano antigo aberto do histórico: mostra o resultado guardado, sem recalcular
+  const [viewing, setViewing] = useState<PlanRun | null>(null);
+  const plan = useMutation({ mutationFn: (form: Form) => post<Plan>("/plan", toBody(form)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["plan-runs"] }) });
   const explain = useMutation({ mutationFn: (form: Form) => post<Explain>("/plan/explain", toBody(form)) });
-  const set = (k: keyof Form, v: string | number | string[]) => { setF({ ...f, [k]: v }); plan.reset(); explain.reset(); };
+  const set = (k: keyof Form, v: string | number | string[]) => { setF({ ...f, [k]: v }); setViewing(null); plan.reset(); explain.reset(); };
+  const open = (run: PlanRun) => {
+    setF(fromBody(run.answers)); setViewing(run); plan.reset(); explain.reset();
+    page.current?.scrollIntoView({ behavior: "smooth" });
+  };
   const llm = useQuery({ queryKey: ["llm"], queryFn: () => api<Record<string, { available?: boolean; model?: string }>>("/llm/status"), enabled: f.ai === "sim" });
   const toggleAi = (k: string) => set("ai_providers", f.ai_providers.includes(k) ? f.ai_providers.filter((x) => x !== k) : [...f.ai_providers, k]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     try { localStorage.setItem(STORAGE, JSON.stringify(f)); } catch { /* sem armazenamento: só não lembra */ }
+    setViewing(null);
     plan.mutate(f);
     explain.reset();
   };
@@ -131,12 +151,14 @@ export default function ActionPlan() {
       </select>
     </Question>
   );
-  const p = plan.data;
   const page = useRef<HTMLDivElement>(null);
+  const p: Plan | undefined = viewing ? { ...(viewing.result as Plan), run_id: viewing.id } : plan.data;
 
   return (
     <div ref={page}>
-      <div className="page-head"><h2>Plano de Ação</h2><ExportMenu target={page} name="plano-de-acao" /></div>
+      <div className="page-head"><h2>Plano de Ação</h2><div className="row">
+        {p?.run_id && <a className="btn sec" href={`/api/plan/runs/${p.run_id}/json`} download title="Respostas, resultado completo e cenário do dia">Baixar JSON</a>}
+        <ExportMenu target={page} name="plano-de-acao" /></div></div>
       <p className="sub">Responda às perguntas para ver uma carteira modelo, o que comprar e uma projeção de até 30 anos. A divisão parte do seu perfil e se ajusta ao juro real do Tesouro de hoje; a projeção usa o Focus, os títulos à venda, os impostos e custos da tabela abaixo e mil cenários sorteados do histórico. É um simulador educacional: não é uma recomendação e não garante lucro.</p>
 
       <form className="card form" onSubmit={submit}>
@@ -166,9 +188,13 @@ export default function ActionPlan() {
         <div className="full"><button disabled={plan.isPending}>{plan.isPending ? (f.ai === "sim" ? `Calculando e consultando ${f.ai_providers.length > 1 ? `${f.ai_providers.length} IAs` : "a IA"}… (pode levar ${f.ai_providers.length > 1 ? "alguns minutos" : "1 minuto"})` : "Calculando…") : "Montar meu plano"}</button></div>
       </form>
       {plan.isError && <p className="err">Não foi possível montar o plano: {plan.error.message}</p>}
+      <PlanHistory current={p?.run_id ?? null} onOpen={open} onDeleted={(id) => viewing?.id === id && setViewing(null)} />
+      {viewing && <div className="card warn"><b>Plano guardado em {new Date(viewing.created_at).toLocaleString("pt-BR")}{viewing.label ? ` · ${viewing.label}` : ""}.</b>{" "}
+        Os números são os daquele dia{viewing.market?.price_date ? ` (preços de ${br(viewing.market.price_date)})` : ""}; o formulário acima voltou às respostas usadas. Mude uma resposta ou clique em "Montar meu plano" para calcular com o cenário de hoje.
+        {" "}<button type="button" className="link" onClick={() => setViewing(null)}>Fechar</button></div>}
 
       {p && (<>
-        <SavePlan p={p} answers={toBody(f)} />
+        <SavePlan key={p.run_id ?? "novo"} p={p} answers={toBody(f)} />
         {p.warnings.length > 0 && <div className="card warn"><b>Atenção</b><ul>{p.warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>}
         {p.reserve && <div className="card warn"><b>Guarde {pct(p.reserve.share, 0)} como reserva</b>: {p.reserve.from_initial > 0 && <>{brl(p.reserve.from_initial)} do investimento inicial{p.reserve.monthly > 0 && " e "}</>}{p.reserve.monthly > 0 && <>{brl(p.reserve.monthly)} por mês</>}. No fim do prazo ela vale cerca de {brl(p.projection.at(-1)!.reserve)}.</div>}
 

@@ -51,6 +51,7 @@ from analyzer.media import transcript
 from analyzer.planner import action_plan, ai_view, evaluate, ir_bolsa, projection, rebalance, tax
 from analyzer.planner import alerts as price_alerts
 from analyzer.planner import fixed_income as fi_compare
+from analyzer.planner import history as plan_history
 from analyzer.planner import rules as plan_rules
 from analyzer.planner.retirement_mc import DEFAULT_ALLOCATION
 from analyzer.portfolio import importer, purchases
@@ -576,7 +577,57 @@ def action_plan_run(body: ActionPlanIn) -> dict:
         except Exception as exc:
             log.warning("análise da IA do plano falhou: %s", exc)
             ai = {"error": str(exc)}
-    return {**out, "ai": ai, "price_date": market["price_date"], "disclaimer": DISCLAIMER}
+    result = {**out, "ai": ai, "price_date": market["price_date"], "disclaimer": DISCLAIMER}
+    try:
+        result["run_id"] = plan_history.save(body.model_dump(), result, market)
+    except Exception as exc:  # o plano aparece mesmo se o histórico falhar
+        log.warning("não foi possível guardar o plano no histórico: %s", exc)
+        result["run_id"] = None
+    return result
+
+
+class PlanRunPatch(BaseModel):
+    label: str | None = Field(None, max_length=120)
+    note: str | None = Field(None, max_length=2000)
+
+
+@router.get("/plan/runs")
+def plan_runs_list() -> list[dict]:
+    """Planos montados, do mais novo ao mais antigo (sem o resultado completo)."""
+    return plan_history.list_all()
+
+
+def _plan_run(run_id: int) -> dict:
+    run = plan_history.get(run_id)
+    if not run:
+        raise HTTPException(404, "plano não encontrado no histórico")
+    return run
+
+
+@router.get("/plan/runs/{run_id}")
+def plan_runs_get(run_id: int) -> dict:
+    return _plan_run(run_id)
+
+
+@router.get("/plan/runs/{run_id}/json")
+def plan_runs_json(run_id: int) -> Response:
+    run = _plan_run(run_id)
+    return Response(json.dumps(run, ensure_ascii=False, indent=2), media_type="application/json; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{plan_history.file_name(run)}"'})
+
+
+@router.patch("/plan/runs/{run_id}")
+def plan_runs_patch(run_id: int, body: PlanRunPatch) -> dict:
+    if not plan_history.update(run_id, body.model_dump(exclude_unset=True)):
+        raise HTTPException(404, "plano não encontrado no histórico")
+    return {"ok": True}
+
+
+@router.delete("/plan/runs/{run_id}")
+def plan_runs_delete(run_id: int) -> dict:
+    if not plan_history.delete(run_id):
+        raise HTTPException(404, "plano não encontrado no histórico")
+    return {"ok": True}
 
 
 def _plan_news() -> list[dict]:
@@ -743,12 +794,13 @@ class SnapshotIn(BaseModel):
     monthly: list[dict] = Field(max_length=60)
     fii_symbols: list[str] = Field(default_factory=list, max_length=20)
     ipca_bond: dict | None = None
+    run_id: int | None = None  # execução do histórico de onde o plano saiu
 
 
 @router.post("/plan/snapshot")
 def plan_snapshot(body: SnapshotIn) -> dict:
     """Guarda o plano do mês (referência para o "planejado × comprado") e cria os alertas padrão que faltam."""
-    snapshot_id = purchases.save_snapshot(body.answers, body.allocation, body.monthly)
+    snapshot_id = purchases.save_snapshot(body.answers, body.allocation, body.monthly, body.run_id)
     neutral = float(plan_rules.current().get("juro_real_neutro", plan_rules.DEFAULTS["juro_real_neutro"]))
     fiis = sorted({purchases.key(s) for s in body.fii_symbols} & set(action_plan.FII_KIND)
                   | {purchases.key(s) for s in body.fii_symbols if purchases.key(s) in app_config()["market"]["watchlist"].get("fiis", [])})

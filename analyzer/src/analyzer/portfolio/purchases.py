@@ -137,9 +137,11 @@ def parse_b3(content: bytes, filename: str, watchlist: dict[str, list[str]], fii
              "quantity": float(t.qty), "price": float(t.price), "fees": float(t.fees)} for t in buys.itertuples()]
 
 
-def save_snapshot(answers: dict, allocation: list[dict], monthly: list[dict]) -> int:
-    row = db.fetch_one("INSERT INTO plan_snapshots (answers, allocation, monthly) VALUES (%s, %s, %s) RETURNING id",
-                       (db.json(answers), db.json(allocation), db.json(monthly)))
+def save_snapshot(answers: dict, allocation: list[dict], monthly: list[dict], run_id: int | None = None) -> int:
+    if run_id is not None and not db.fetch_one("SELECT 1 FROM plan_runs WHERE id = %s", (run_id,)):
+        run_id = None  # execução apagada do histórico: o plano do mês fica sem o vínculo
+    row = db.fetch_one("INSERT INTO plan_snapshots (answers, allocation, monthly, run_id) VALUES (%s, %s, %s, %s) "
+                       "RETURNING id", (db.json(answers), db.json(allocation), db.json(monthly), run_id))
     return row["id"]
 
 
