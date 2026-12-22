@@ -11,6 +11,7 @@ import threading
 import unicodedata
 from contextlib import asynccontextmanager
 from datetime import date
+from datetime import date as Day
 from pathlib import Path
 from time import monotonic
 from typing import Literal
@@ -45,10 +46,14 @@ from analyzer.jobs import JOBS
 from analyzer.mail import accounts as mail_accounts
 from analyzer.mail import service as mail
 from analyzer.market import cotahist, fii_screener, institutions, long_history, macro, tesouro
+from analyzer.market import fixed_income as fi_offers
 from analyzer.media import transcript
-from analyzer.planner import action_plan, evaluate, ir_bolsa, projection, rebalance, tax
+from analyzer.planner import action_plan, ai_view, evaluate, ir_bolsa, projection, rebalance, tax
+from analyzer.planner import alerts as price_alerts
+from analyzer.planner import fixed_income as fi_compare
 from analyzer.planner import rules as plan_rules
-from analyzer.portfolio import importer
+from analyzer.planner.retirement_mc import DEFAULT_ALLOCATION
+from analyzer.portfolio import importer, purchases
 from analyzer.signals.service import latest_signals
 
 log = logging.getLogger(__name__)
@@ -208,6 +213,65 @@ def macro_series(code: str, days: int = 730) -> list[dict]:
 @router.get("/tesouro")
 def tesouro_latest() -> list[dict]:
     return tesouro.latest()
+
+
+def _fi_path() -> tuple[list[tuple[float, float]], float]:
+    """Caminho de (inflação, Selic) do Plano de Ação e a diferença CDI − Selic de hoje."""
+    latest = macro.latest()
+    focus = {(f["indicador"], f["ano"]): f["mediana"] / 100 for f in _focus()}
+    market = {"focus_ipca": {y: v for (n, y), v in focus.items() if n == "IPCA"},
+              "focus_selic": {y: v for (n, y), v in focus.items() if n == "Selic"},
+              "history": long_history.summary(),
+              "selic_now": (latest.get("selic_meta") or {}).get("value", 0) / 100 or None}
+    cdi_now = (latest.get("cdi_anual") or {}).get("value", 0) / 100 or None
+    spread = (cdi_now - market["selic_now"]) if cdi_now and market["selic_now"] else -0.001
+    return action_plan.macro_path(market, 30), spread
+
+
+@router.get("/fixed-income/options")
+def fixed_income_options(amount: float = Query(..., gt=0), cls: str = "selic",
+                         horizon_years: int = Query(10, ge=1, le=30), daily: bool = False,
+                         per_group: int = Query(6, ge=1, le=200), unusual: bool = False) -> dict:
+    """Para o modal do Plano de Ação: o que dá para comprar com esse valor, por tipo, e o lucro líquido no prazo."""
+    path, spread = _fi_path()
+    rows = fi_compare.offer_rows(fi_offers.offers(), path, spread)
+    bonds = fi_compare.tesouro_rows(tesouro.latest(), path, plan_rules.value("custodia_tesouro"))
+    out = fi_compare.options(rows, bonds, amount, cls, horizon_years * 365, per_group=per_group, daily=daily,
+                             include_unusual=unusual)
+    sources = fi_offers.sources()
+    return {**out, "collected_at": max((s["collected_at"] for s in sources), default=None), "sources": len(sources), "cls": cls, "horizon_years": horizon_years, "letters_exempt": date.today() < tax.CUTOFF_2027,
+            "disclaimer": DISCLAIMER}
+
+
+@router.get("/fixed-income")
+def fixed_income_offers(product: str = "", indexer: str = "", daily: bool = False, max_minimum: float | None = None,
+                        term: str = "", distributor: str = "", issuer: str = "", sort: str = "real", unusual: bool = False,
+                        limit: int = Query(300, ge=1, le=2000)) -> dict:
+    """Ofertas de CDB/RDB/LCI/LCA do Open Finance e títulos do Tesouro, com o rendimento líquido até o vencimento."""
+    path, spread = _fi_path()
+    rows = all_rows = fi_compare.offer_rows(fi_offers.offers(), path, spread)
+    distributors = sorted({r["distributor"] for r in rows}, key=fi_offers.name_key)
+    issuers = sorted({r["issuer"] for r in rows}, key=fi_offers.name_key)
+    q = issuer.strip().lower()
+    rows = [r for r in rows if (not product or r["product"] == product) and (not indexer or r["indexer"] == indexer)
+            and (not daily or r["daily"]) and (max_minimum is None or (r["minimum_amount"] or 0) <= max_minimum)
+            and (not term or r["term_bucket"] == term) and (not distributor or r["distributor"] == distributor)
+            and (not q or q in r["issuer"].lower()) and (unusual or not r["unusual"])]
+    key = {"real": "real_annual", "net": "net_annual"}.get(sort, "real_annual")
+    rows.sort(key=lambda r: r[key], reverse=True)
+    return {
+        "offers": rows[:limit],
+        "total": len(rows),
+        "hidden_unusual": 0 if unusual else sum(1 for r in all_rows if r["unusual"]),
+        "tesouro": fi_compare.tesouro_rows(tesouro.latest(), path, plan_rules.value("custodia_tesouro")),
+        "distributors": distributors,
+        "issuers": issuers,
+        "sources": fi_offers.sources(),
+        "path": [{"year": date.today().year + 1 + i, "ipca": p[0], "selic": p[1]} for i, p in enumerate(path[:8])],
+        "cdi_spread": spread,
+        "letters_exempt": date.today() < tax.CUTOFF_2027,
+        "disclaimer": DISCLAIMER,
+    }
 
 
 @router.get("/tesouro/history")
@@ -378,6 +442,9 @@ class PlanIn(BaseModel):
     inss_age: int = Field(65, ge=50, le=90)
     monthly_expense: float = Field(12000, ge=0)
     rates: list[float] = Field(default_factory=lambda: [0.05, 0.06, 0.07])
+    inss_monthly: float = Field(0, ge=0)
+    end_age: int = Field(95, ge=60, le=110)
+    allocation: dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_ALLOCATION))
 
 
 def _profile_plan() -> PlanIn:
@@ -404,7 +471,9 @@ def _run_plan(plan: PlanIn) -> dict:
     return projection.Plan(initial=plan.initial, steps=steps, start=min(s.start for s in plan.steps),
                            months=plan.months, pgbl_monthly=plan.pgbl_monthly, inflation=plan.inflation,
                            restitution=plan.restitution, age_now=plan.age_now, inss_age=plan.inss_age,
-                           monthly_expense=plan.monthly_expense, rates=plan.rates).run()
+                           monthly_expense=plan.monthly_expense, rates=plan.rates,
+                           inss_monthly=plan.inss_monthly, end_age=plan.end_age, allocation=plan.allocation,
+                           history=long_history.monthly_columns()).run()
 
 
 class ActionPlanIn(BaseModel):
@@ -419,6 +488,11 @@ class ActionPlanIn(BaseModel):
     cripto: bool = False
     drop_reaction: str = Field("espero", pattern="^(vendo|espero|compro)$")
     max_drop: float | None = Field(None, ge=0.01, le=0.6)
+    pgbl: bool = False
+    use_portfolio: bool = True
+    ai: bool = False  # análise da IA ajusta os percentuais (lê notícias e o cenário de hoje; mais lenta)
+    # IAs escolhidas para a análise (analisam em paralelo e os ajustes são juntados pela média); vazio = fila "plan"
+    ai_providers: list[str] = Field(default_factory=list, max_length=4)
     gross_income: float = Field(0, ge=0)
 
 
@@ -452,6 +526,8 @@ def _plan_market(horizon_years: int) -> dict:
         "history": long_history.summary(),
         "monthly": long_history.monthly_columns(),
         "selic_now": (latest.get("selic_meta") or {}).get("value", 0) / 100 or None,
+        "cdi_now": (latest.get("cdi_anual") or {}).get("value", 0) / 100 or None,
+        "fii_metrics": _fii_metrics(wl.get("fiis", [])),
         "bonds": bonds,
         "acoes": candidates("acoes"),
         "fiis": candidates("fiis"),
@@ -460,39 +536,63 @@ def _plan_market(horizon_years: int) -> dict:
         "usdbrl": latest.get("usdbrl_ptax", {}).get("value"),
         "institutions": institutions.overview()["institutions"],
         "rules": plan_rules.current(),
+        "rules_unchecked": _unchecked_rules(),
     }
+
+
+def _unchecked_rules() -> int:
+    """Regras buscadas automaticamente que ainda estão com o valor inicial do projeto (nunca conferidas)."""
+    try:
+        return sum(1 for r in plan_rules.rows() if r["auto"] and r["checked_by"] == "inicial")
+    except Exception:
+        return 0
+
+
+def _fii_metrics(symbols: list[str]) -> list[dict]:
+    """DY, P/VP e preço dos FIIs da lista (informe da CVM); vazio se a CVM estiver fora do ar."""
+    try:
+        return [r for r in fii_screener.latest() if r["ticker"] in set(symbols)]
+    except Exception as exc:
+        log.warning("métricas de FIIs indisponíveis: %s", exc)
+        return []
 
 
 @router.post("/plan")
 def action_plan_run(body: ActionPlanIn) -> dict:
     market = _plan_market(body.horizon_years)
-    out = action_plan.build(action_plan.Answers(**body.model_dump()), market, importer.latest_positions())
-    return {**out, "price_date": market["price_date"], "disclaimer": DISCLAIMER}
+    answers, positions = action_plan.Answers(**body.model_dump(exclude={"ai", "ai_providers"})), importer.latest_positions()
+    if unknown := set(body.ai_providers) - set(PROVIDERS):
+        raise HTTPException(400, f"IA desconhecida: {', '.join(sorted(unknown))}")
+    out = action_plan.build(answers, market, positions)
+    ai = None
+    if body.ai:
+        try:
+            data, news = _plan_context(body, out, market)
+            view = ai_view.ask(data, news, {x["asset_class"] for x in out["allocation"]},
+                               list(dict.fromkeys(body.ai_providers)))
+            before = {x["asset_class"]: x["weight"] for x in out["allocation"]}
+            out = action_plan.build(answers, market, positions, view["adjust"])
+            ai = {**view, "before": before, "applied": out["ai_applied"]}
+        except Exception as exc:
+            log.warning("análise da IA do plano falhou: %s", exc)
+            ai = {"error": str(exc)}
+    return {**out, "ai": ai, "price_date": market["price_date"], "disclaimer": DISCLAIMER}
 
 
-PLAN_EXPLAIN_SYSTEM = """Você explica, em português simples, por que um plano de investimentos educacional saiu assim.
-Use SÓ os números do bloco <dados>; não invente taxas, previsões nem nomes de ativos. Não recomende comprar
-ou vender nada específico e não prometa ganhos. Em 3 parágrafos curtos: (1) como está o Brasil agora (Selic,
-inflação, juro real, o que o Focus espera e o que as notícias mostram); (2) por que a carteira tem essa divisão
-e o que mudou por causa do cenário; (3) o que pode dar errado e o que as probabilidades da simulação dizem.
-Termine lembrando que é um simulador educacional e não uma recomendação."""
-
-
-@router.post("/plan/explain")
-def action_plan_explain(body: ActionPlanIn) -> dict:
-    """Texto da IA sobre o cenário do Brasil e o plano. Os números vêm do cálculo; a IA só explica."""
-    from analyzer.llm.providers import provider_for
-
-    market = _plan_market(body.horizon_years)
-    out = action_plan.build(action_plan.Answers(**body.model_dump()), market, [])
-    latest = macro.latest()
-    news = db.fetch_all(
+def _plan_news() -> list[dict]:
+    """Notícias dos últimos 10 dias sobre juros, inflação, câmbio, bolsa e impostos (RSS e sites acompanhados)."""
+    return db.fetch_all(
         "SELECT a.title, coalesce(an.summary, '') AS summary FROM articles a "
         "LEFT JOIN article_analyses an ON an.article_id = a.id "
         "WHERE coalesce(a.published_at, a.collected_at) > now() - interval '10 days' "
         "AND (a.title || ' ' || coalesce(an.summary, '')) ~* "
         "'selic|copom|infla|ipca|fiscal|juros|imposto|tribut|d[oó]lar|c[aâ]mbio|ibovespa|tesouro' "
         "ORDER BY coalesce(a.published_at, a.collected_at) DESC LIMIT 12")
+
+
+def _plan_context(body: ActionPlanIn, out: dict, market: dict) -> tuple[dict, list[dict]]:
+    """Números do dia e do plano que a IA lê (para explicar ou para ajustar)."""
+    latest = macro.latest()
     mc = out["monte_carlo"]
     data = {
         "selic_hoje": (latest.get("selic_meta") or {}).get("value"),
@@ -501,7 +601,9 @@ def action_plan_explain(body: ActionPlanIn) -> dict:
         "focus_e_longo_prazo": out["macro_path"][:5],
         "titulos_de_hoje": market["contracted"],
         "perfil": body.profile, "prazo_anos": body.horizon_years,
-        "carteira": {x["label"]: x["weight"] for x in out["allocation"]},
+        "carteira": {x["asset_class"]: x["weight"] for x in out["allocation"]},
+        "nomes_das_classes": {x["asset_class"]: x["label"] for x in out["allocation"]},
+        "retorno_medio_ao_ano_pessimista_base_otimista": out["rates"],
         "ajuste_pelo_cenario": (out["market_note"] or {}).get("text"),
         "queda_maxima_que_aguenta": body.max_drop,
         "ajuste_a_queda_maxima": out["fit"],
@@ -513,6 +615,27 @@ def action_plan_explain(body: ActionPlanIn) -> dict:
                                           "maior_queda_no_caminho": mc["max_drop"]},
         "regras": {r.key: market["rules"].get(r.key) for r in plan_rules.RULES},
     }
+    return data, _plan_news()
+
+
+PLAN_EXPLAIN_SYSTEM = """Você explica, em português simples, por que um plano de investimentos educacional saiu assim.
+Use SÓ os números do bloco <dados>; não invente taxas, previsões nem nomes de ativos. Não recomende comprar
+ou vender nada específico e não prometa ganhos. Em 3 parágrafos curtos: (1) como está o Brasil agora (Selic,
+inflação, juro real, o que o Focus espera e o que as notícias mostram); (2) por que a carteira tem essa divisão
+e o que mudou por causa do cenário; (3) o que pode dar errado e o que as probabilidades da simulação dizem.
+Fale direto com a pessoa, na segunda pessoa ("você", "sua carteira"); nunca "a pessoa", "o investidor" nem "nós".
+Datas no formato brasileiro (18/12/2026) e números com vírgula decimal (7,10%).
+Termine lembrando que é um simulador educacional e não uma recomendação."""
+
+
+@router.post("/plan/explain")
+def action_plan_explain(body: ActionPlanIn) -> dict:
+    """Texto da IA sobre o cenário do Brasil e o plano. Os números vêm do cálculo; a IA só explica."""
+    from analyzer.llm.providers import provider_for
+
+    market = _plan_market(body.horizon_years)
+    out = action_plan.build(action_plan.Answers(**body.model_dump(exclude={"ai", "ai_providers"})), market, [])
+    data, news = _plan_context(body, out, market)
     news_text = "\n".join(f"- {n['title']}: {n['summary'][:300]}" for n in news)
     prompt = f"<dados>\n{json.dumps(data, ensure_ascii=False, default=str)}\n</dados>\n<noticias>\n{news_text}\n</noticias>"
     provider = provider_for("digest")
@@ -614,6 +737,127 @@ async def portfolio_import(file: UploadFile) -> dict:
     return {"import_id": importer.save(rows), "positions": len(rows)}
 
 
+class SnapshotIn(BaseModel):
+    answers: dict
+    allocation: list[dict] = Field(max_length=20)
+    monthly: list[dict] = Field(max_length=60)
+    fii_symbols: list[str] = Field(default_factory=list, max_length=20)
+    ipca_bond: dict | None = None
+
+
+@router.post("/plan/snapshot")
+def plan_snapshot(body: SnapshotIn) -> dict:
+    """Guarda o plano do mês (referência para o "planejado × comprado") e cria os alertas padrão que faltam."""
+    snapshot_id = purchases.save_snapshot(body.answers, body.allocation, body.monthly)
+    neutral = float(plan_rules.current().get("juro_real_neutro", plan_rules.DEFAULTS["juro_real_neutro"]))
+    fiis = sorted({purchases.key(s) for s in body.fii_symbols} & set(action_plan.FII_KIND)
+                  | {purchases.key(s) for s in body.fii_symbols if purchases.key(s) in app_config()["market"]["watchlist"].get("fiis", [])})
+    created = price_alerts.add_defaults(price_alerts.default_alerts(fiis, body.ipca_bond, neutral))
+    return {"id": snapshot_id, "alerts_created": created}
+
+
+@router.get("/plan/snapshot/latest")
+def plan_snapshot_latest() -> dict | None:
+    return purchases.latest_snapshot()
+
+
+class PurchaseIn(BaseModel):
+    date: Day
+    symbol: str = Field(min_length=1, max_length=80)
+    asset_class: str = Field(pattern="^(reserva|selic|ipca|pre|acoes|fiis|exterior|cripto|pgbl)$")
+    quantity: float = Field(gt=0)
+    price: float = Field(ge=0)
+    fees: float = Field(0, ge=0)
+    note: str | None = Field(None, max_length=300)
+
+
+@router.get("/purchases")
+def purchases_list() -> list[dict]:
+    return purchases.list_all()
+
+
+@router.post("/purchases")
+def purchases_add(body: PurchaseIn) -> dict:
+    snap = purchases.latest_snapshot()
+    return {"added": purchases.add([body.model_dump()], snapshot_id=snap["id"] if snap else None)}
+
+
+@router.delete("/purchases/{purchase_id}")
+def purchases_delete(purchase_id: int) -> dict:
+    purchases.delete(purchase_id)
+    return {"ok": True}
+
+
+@router.post("/purchases/import")
+async def purchases_import(file: UploadFile) -> dict:
+    """Só as compras da nota de negociação da B3 (XLSX) ou de um CSV date,symbol,side,qty,price[,fees]."""
+    content = await file.read()
+    try:
+        rows = purchases.parse_b3(content, file.filename or "", app_config()["market"]["watchlist"],
+                                  action_plan.FII_KIND)
+    except Exception as exc:
+        raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
+    if not rows:
+        raise HTTPException(400, "nenhuma compra encontrada no arquivo")
+    return {"found": len(rows), "added": purchases.add(rows, source="b3")}
+
+
+@router.get("/purchases/summary")
+def purchases_summary() -> dict:
+    rows = purchases.list_all()
+    return {"positions": purchases.positions(rows), "months": purchases.by_month(rows)}
+
+
+@router.get("/purchases/vs-plan")
+def purchases_vs_plan() -> dict | None:
+    return purchases.vs_plan()
+
+
+class AlertIn(BaseModel):
+    symbol: str = Field(min_length=1, max_length=80)
+    kind: str = Field(pattern="^(fii|ipca|pre)$")
+    rule: str = Field(pattern="^(bazin|pvp_max|premium_min|real_rate_min|rate_min)$")
+    threshold: float = Field(ge=-1, le=5)
+    active: bool = True
+
+
+@router.get("/alerts")
+def alerts_list() -> list[dict]:
+    return price_alerts.list_alerts()
+
+
+@router.post("/alerts")
+def alerts_upsert(body: AlertIn) -> dict:
+    try:
+        price_alerts.upsert(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True}
+
+
+@router.delete("/alerts/{alert_id}")
+def alerts_delete(alert_id: int) -> dict:
+    price_alerts.delete(alert_id)
+    return {"ok": True}
+
+
+@router.get("/alerts/events")
+def alerts_events(unseen: bool = False) -> list[dict]:
+    return price_alerts.events(only_unseen=unseen)
+
+
+@router.post("/alerts/events/seen")
+def alerts_seen_all() -> dict:
+    price_alerts.mark_seen()
+    return {"ok": True}
+
+
+@router.post("/alerts/events/{event_id}/seen")
+def alerts_seen(event_id: int) -> dict:
+    price_alerts.mark_seen(event_id)
+    return {"ok": True}
+
+
 def _run_dict(r: dict) -> dict:
     return {**r, "started_at": r["started_at"].isoformat(),
             "finished_at": r["finished_at"].isoformat() if r["finished_at"] else None}
@@ -623,6 +867,7 @@ class EmailPrefs(BaseModel):
     statement_senders: list[str] = Field(max_length=50)
     newsletter_senders: list[str] = Field(max_length=50)
     send_digest: bool
+    send_alerts: bool = True
 
 
 @router.get("/email")
@@ -675,7 +920,7 @@ class ConfigIn(BaseModel):
     llm_model_claude: str | None = Field(None, max_length=120)
     llm_model_openai: str | None = Field(None, max_length=120)
     llm_model_openrouter: str | None = Field(None, max_length=120)
-    llm_priority: dict[Literal["news", "digest"], list[Literal["ollama", "claude", "openai", "openrouter"]]] | None = None
+    llm_priority: dict[Literal["news", "digest", "plan"], list[Literal["ollama", "claude", "openai", "openrouter"]]] | None = None
 
 
 @router.get("/config")

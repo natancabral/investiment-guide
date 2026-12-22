@@ -28,7 +28,7 @@ market:
   watchlist:
     acoes: [ITUB4, BBAS3, PETR4, VALE3, WEGE3, TAEE11, EGIE3, BBSE3]
     fiis: [HGLG11, KNRI11, MXRF11, VISC11, BTLG11]
-    etfs: [BOVA11, IVVB11, MUND11, WRLD11, LFTB11, IMAB11]
+    etfs: [BOVA11, IVVB11, MUND11, WRLD11, LFTB11, IMAB11, XFIX11]
   crypto: [BTC/USDT, ETH/USDT]
   crypto_exchange: binance
 

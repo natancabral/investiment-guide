@@ -5,7 +5,7 @@ import { errorText, KeyField, useConfig, useSave } from "../components/settings"
 import { Sk, SkText } from "../components/Skeleton";
 
 type Provider = "ollama" | "claude" | "openai" | "openrouter";
-type Task = "news" | "digest";
+type Task = "news" | "digest" | "plan";
 const COMPANIES: { id: Provider; name: string; company: string; key?: string; site?: string }[] = [
   { id: "ollama", name: "Ollama", company: "Local, no seu computador" },
   { id: "claude", name: "Claude", company: "Anthropic", key: "ANTHROPIC_API_KEY", site: "https://console.anthropic.com" },
@@ -15,6 +15,7 @@ const COMPANIES: { id: Provider; name: string; company: string; key?: string; si
 const TASKS: [Task, string, string][] = [
   ["news", "Notícias", "Muitas chamadas curtas: prefira um modelo local ou barato."],
   ["digest", "Resumo diário e vídeos longos", "Poucas chamadas grandes: vale um modelo mais forte."],
+  ["plan", "Plano de Ação", "Leitura do cenário e conferência das regras: o modelo pesa na qualidade da análise."],
 ];
 
 type Status = Partial<Record<Provider, { available: boolean }>>;
@@ -42,7 +43,9 @@ function ModelField({ provider }: { provider: Provider }) {
 
 /** Uma fila por tarefa: a posição 0 é a principal, as demais são reservas, na ordem. */
 function Priority({ status }: { status?: Status }) {
-  const saved: Record<Task, Provider[]> | undefined = useConfig().data?.llm_priority;
+  const raw: Partial<Record<Task, Provider[]>> | undefined = useConfig().data?.llm_priority;
+  // Serviço antigo não devolve a fila do Plano: ela segue a do resumo até ser salva.
+  const saved: Record<Task, Provider[]> | undefined = raw && { news: raw.news ?? [], digest: raw.digest ?? [], plan: raw.plan ?? raw.digest ?? [] };
   const [draft, setDraft] = useState<Record<Task, Provider[]> | null>(null);
   const save = useSave("/config", () => setDraft(null));
   const order = draft ?? saved;

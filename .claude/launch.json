@@ -6,6 +6,18 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "dashboard", "run", "dev"],
       "port": 36254
+    },
+    {
+      "name": "api-alt",
+      "runtimeExecutable": "analyzer/.venv/bin/analyzer",
+      "runtimeArgs": ["serve", "--no-scheduler", "--port", "28418"],
+      "port": 28418
+    },
+    {
+      "name": "dashboard-alt",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["API_URL=http://127.0.0.1:28418", "npm", "--prefix", "dashboard", "run", "dev", "--", "--port", "36255"],
+      "port": 36255
     }
   ]
 }

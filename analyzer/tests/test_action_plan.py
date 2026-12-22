@@ -200,3 +200,153 @@ def test_drawdown_ignores_contributions():
     value = np.array([[100.0, 200.0, 150.0, 250.0]])
     contrib = np.array([100.0, 100.0, 0.0, 100.0])
     assert ap.max_drawdown(value, contrib)[0] == pytest.approx(0.25)
+
+
+def test_pgbl_only_when_it_pays_off():
+    long = ap.build(ap.Answers("conservador", horizon_years=20, initial=10_000, monthly=2_000, gross_income=12_000,
+                               pgbl=True), MARKET, [])
+    short = ap.build(ap.Answers("conservador", horizon_years=3, initial=10_000, monthly=2_000, gross_income=12_000,
+                                pgbl=True), MARKET, [])
+    assert long["pgbl"]["used"] and long["pgbl"]["gain"] > 0 and long["pgbl"]["monthly"] == 1_000
+    assert any(i["asset_class"] == "pgbl" for i in long["monthly"])
+    assert sum(i["amount"] for i in long["monthly"]) == pytest.approx(2_000, abs=0.5)
+    assert not short["pgbl"]["used"] and not any(i["asset_class"] == "pgbl" for i in short["monthly"])
+    exempt = ap.pgbl(ap.Answers("moderado", gross_income=4_000))
+    assert exempt["refund_year"] == 0
+
+
+def test_pgbl_tax_is_on_the_whole_balance():
+    (_, gross, net), = ap.simulate_class("pgbl", 1_000, 0, [0.10])
+    assert gross == pytest.approx(1_100) and net == pytest.approx(1_100 * 0.65)
+
+
+def test_cri_tax_lowers_paper_fii_returns_over_time():
+    plain = ap.yearly_rates(MARKET, 6)["fiis"][1]
+    paper = ap.yearly_rates(MARKET, 6, paper_share=1.0)["fiis"][1]
+    cuts = [p - q for p, q in zip(plain, paper, strict=True)]
+    assert cuts[0] < cuts[4] and cuts[4] == pytest.approx(cuts[5], rel=0.05) and cuts[5] < 0.01
+
+
+def test_single_fii_prefers_real_estate_over_paper():
+    fiis = [{"symbol": "MXRF11", "score": 90, "zone": "barato"}, {"symbol": "BTLG11", "score": 10, "zone": "neutro"}]
+    assert [f["symbol"] for f in ap.pick_fiis(fiis, 1)] == ["BTLG11"]
+
+
+def test_initial_money_fills_gaps_of_current_portfolio():
+    a = ap.Answers("moderado", horizon_years=10, initial=50_000, exterior="nao")
+    positions = [{"asset_class": "acoes_brasil", "value": 100_000}, {"asset_class": "previdencia", "value": 9_999}]
+    out = ap.build(a, MARKET, positions)
+    today = {i["asset_class"]: i["amount"] for i in out["today"]}
+    assert "acoes" not in today and sum(today.values()) == pytest.approx(50_000, abs=1)
+    assert out["portfolio"]["have"] == 100_000 and out["portfolio"]["ignored"] == 9_999
+    ignore = ap.build(ap.Answers("moderado", horizon_years=10, initial=50_000, exterior="nao", use_portfolio=False),
+                      MARKET, positions)
+    assert ignore["portfolio"] is None and any(i["asset_class"] == "acoes" for i in ignore["today"])
+
+
+def test_ai_view_is_bounded_and_keeps_the_total():
+    w = {"selic": 0.5, "ipca": 0.3, "acoes": 0.2}
+    out, applied = ap.apply_view(w, {"acoes": -0.5, "ipca": 0.04, "cripto": 0.2})
+    assert out["acoes"] == pytest.approx(0.1) and out["ipca"] == pytest.approx(0.34) and "cripto" not in out
+    assert sum(out.values()) == pytest.approx(1) and applied["selic"] == pytest.approx(0.06)
+    tight, _ = ap.apply_view({"selic": 0.02, "ipca": 0.5, "acoes": 0.48}, {"ipca": 0.1})
+    assert sum(tight.values()) == pytest.approx(1) and tight["ipca"] == pytest.approx(0.52)
+
+
+def test_ai_view_parses_loose_answers():
+    from analyzer.planner import ai_view
+
+    text = 'Claro! {"ajustes": {"ipca": "0.02", "acoes": -0.02, "ouro": 0.1}, "motivos": [{"classe": "ipca", ' \
+           '"motivo": "juro real alto", "dado": "IPCA+ 7,1%"}], "resumo": "Texto."} fim'
+    view = ai_view.parse(text, {"ipca", "acoes", "selic"})
+    assert view["adjust"] == {"ipca": 0.02, "acoes": -0.02} and view["reasons"][0]["dado"] == "IPCA+ 7,1%"
+
+
+def test_drop_limit_still_holds_after_ai_view():
+    year = ap.date.today().year
+    market = {**MARKET, "bonds": [], "contracted": {"ipca": {"rate": 0.072, "until": year + 19,
+                                                            "maturity": f"{year + 19}-05-15"}}}
+    a = ap.Answers("moderado", horizon_years=20, initial=10_000, max_drop=0.12)
+    out = ap.build(a, market, [], {"acoes": 0.10, "selic": -0.10})
+    assert -min(s["drop"] for s in out["stress"]) <= 0.12 + 1e-3 and out["ai_applied"]
+
+
+def test_b3_custody_is_not_an_institution_fee():
+    a = ap.Answers("conservador", horizon_years=20, exterior="nao")
+    w = ap.allocation(a)
+    b3 = {"product": "tesouro", "fee_type": "custodia", "value_text": "0,20% ao ano (B3)", "is_free": False}
+    insts = [{**_inst("nu", [("acoes", "corretagem", True)]), "fees": [*_inst("x", [("acoes", "corretagem", True)])["fees"], b3]},
+             {**_inst("zero", [("acoes", "corretagem", True)], 0), "bc_name": "GRUPO"}]
+    out = {r["slug"]: r for r in ap.where_to_invest(a, w, insts)["ranking"]}
+    assert out["nu"]["paid"] == 0 and any(f["b3"] for f in out["nu"]["fees"])
+    assert out["zero"]["total_assets"] is None  # ativo zerado é falta de dado
+
+
+def test_fiis_start_with_the_etf():
+    a = ap.Answers("conservador", horizon_years=20)
+    market = {**MARKET, "fiis": [{"symbol": "BTLG11", "zone": "neutro", "score": 0}], "prices": {"XFIX11": 10.0}}
+    items = ap.shopping_list(a, {"fiis": 1000.0}, market)
+    assert [i["name"].split()[0] for i in items] == ["XFIX11", "BTLG11"]
+    assert items[0]["amount"] == pytest.approx(600) and items[1]["amount"] == pytest.approx(400)
+    assert items[0]["quantity"] == 60
+
+
+def test_warns_when_portfolio_requested_but_missing():
+    a = ap.Answers("conservador", horizon_years=20, initial=100_000, monthly=2000, exterior="nao")
+    out = ap.build(a, MARKET, [])
+    assert any("não há carteira importada" in w for w in out["warnings"])
+    assert not any("não há carteira importada" in w for w in ap.build(ap.Answers(
+        "conservador", horizon_years=20, initial=100_000, use_portfolio=False), MARKET, [])["warnings"])
+
+
+def test_b3_custody_detected_by_rate():
+    fee = {"product": "tesouro", "fee_type": "custodia", "is_free": False}
+    assert ap._b3_only({**fee, "value_text": "0,20% ao ano"})
+    assert not ap._b3_only({**fee, "value_text": "0,30% a.a."})
+    assert not ap._b3_only({**fee, "product": "acoes", "fee_type": "corretagem", "value_text": "0,20% (B3)"})
+
+
+def test_ai_views_are_averaged(monkeypatch):
+    from analyzer.llm import providers
+    from analyzer.planner import ai_view
+
+    answers = {
+        "a": '{"ajustes": {"ipca": 0.04, "acoes": -0.04}, "motivos": [{"classe": "ipca", "motivo": "juro alto"}], "resumo": "A"}',
+        "b": '{"ajustes": {"ipca": 0.02, "fiis": -0.02}, "motivos": [], "resumo": "B"}',
+    }
+
+    class Fake:
+        def __init__(self, name):
+            self.name, self.model = name, f"{name}-1"
+
+        def write(self, system, prompt):
+            if name := answers.get(self.name):
+                return name if system == ai_view.SYSTEM else "juntado"
+            raise RuntimeError("fora do ar")
+
+    monkeypatch.setattr(providers, "build_provider", Fake)
+    out = ai_view.ask({}, [], {"ipca", "acoes", "fiis", "selic"}, ["a", "b", "c"])
+    assert out["adjust"] == {"ipca": 0.03, "acoes": -0.02, "fiis": -0.01}
+    assert sum(out["adjust"].values()) == pytest.approx(0)
+    assert out["summary"] == "juntado" and out["provider"] == "a + b"
+    assert [v.get("error") is not None for v in out["views"]] == [False, False, True]
+    assert out["agreement"]["ipca"] == {"up": 2, "down": 0, "same": 0}
+    assert out["reasons"][0]["ia"] == "a"
+    with pytest.raises(RuntimeError):
+        ai_view.ask({}, [], {"ipca"}, ["c"])
+
+
+def test_fii_etf_fee_tax_and_products():
+    a = ap.Answers("conservador", horizon_years=20, exterior="nao")
+    assert ap.tax_rate("fiis", 36, fii_etf=1.0) == pytest.approx(0.20)  # o ETF reinveste: todo o ganho paga IR
+    assert ap.tax_rate("fiis", 36, fii_etf=0.6) == pytest.approx(0.6 * 0.20 + 0.4 * 0.06)
+    assert ap.class_fees(a, MARKET)["fiis"] == pytest.approx(0.003)  # sem FII na lista: tudo no ETF
+    market = {**MARKET, "fiis": [{"symbol": "BTLG11", "zone": "neutro", "score": 0}]}
+    assert ap.class_fees(a, market)["fiis"] == pytest.approx(0.6 * 0.003)
+    assert "etfs" in ap.plan_products(a, ap.allocation(a))
+
+
+def test_warns_about_unchecked_rules():
+    a = ap.Answers("conservador", horizon_years=20, initial=10_000, use_portfolio=False)
+    assert any("ainda não foram conferidas" in w for w in ap.build(a, {**MARKET, "rules_unchecked": 3}, [])["warnings"])
+    assert not any("conferid" in w for w in ap.build(a, MARKET, [])["warnings"])

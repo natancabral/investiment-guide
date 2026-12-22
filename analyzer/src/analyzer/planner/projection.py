@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from analyzer.planner import retirement_mc
+
 
 def monthly_rate(annual: float) -> float:
     return (1 + annual) ** (1 / 12) - 1
@@ -115,6 +117,10 @@ class Plan:
     inss_age: int = 65
     monthly_expense: float = 12000.0
     rates: list[float] = field(default_factory=lambda: [0.05, 0.06, 0.07])
+    inss_monthly: float = 0.0            # benefício esperado (reais de hoje), abate o saque a partir do INSS
+    end_age: int = 95                    # até quando o dinheiro precisa durar no Monte Carlo
+    allocation: dict[str, float] | None = None
+    history: dict[str, list[float]] | None = None  # long_history.monthly_columns(); sem ele, sem Monte Carlo
 
     def run(self) -> dict:
         contrib = schedule(self.steps, self.start, self.months)
@@ -145,10 +151,21 @@ class Plan:
                 "withdrawal_rate_needed": round(self.monthly_expense * 12 / final_net, 4) if final_net else None,
             })
         start_year = int(self.start[:4])
+        mc = None
+        if self.history:
+            mid = sorted(self.rates)[len(self.rates) // 2]
+            net = net_of_tax(self.initial, contrib, self.pgbl_monthly, mid, self.inflation)
+            flows = [c + (extras or {}).get(i, 0.0) for i, c in enumerate(contrib)]
+            mc = retirement_mc.simulate(
+                self.history, initial=self.initial, contributions=flows, target_real=mid,
+                tax_ratio=net.net_real / net.gross_real if net.gross_real else 1.0,
+                monthly_expense=self.monthly_expense, age_now=self.age_now, inss_age=self.inss_age,
+                inss_monthly=self.inss_monthly, end_age=self.end_age, allocation=self.allocation)
         return {
             "years": [start_year + i for i in range(self.months // 12)],
             "retirement_age": retire_age,
             "contributions_total": round(self.initial + sum(contrib), 2),
             "scenarios": scenarios,
+            "monte_carlo": mc,
             "as_of": date.today().isoformat(),
         }

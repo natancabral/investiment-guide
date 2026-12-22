@@ -91,3 +91,48 @@ def test_pgbl_refund():
 def test_rebalance():
     rows = rebalance.deviations({"reserva": 70, "acoes": 30}, {"reserva": 0.5, "acoes": 0.5})
     assert rows[0]["out_of_band"] and abs(rows[0]["diff"]) == pytest.approx(0.2)
+
+
+def _flat_history(n: int = 120) -> dict[str, list[float]]:
+    import numpy as np
+    rng = np.random.default_rng(1)
+    return {"cdi": [0.008] * n, "ipca": [0.004] * n,
+            "ibov": list(0.01 + rng.normal(0, 0.06, n)), "sp500_brl": list(0.01 + rng.normal(0, 0.05, n))}
+
+
+def test_mc_without_volatility_matches_deterministic():
+    from analyzer.planner import retirement_mc as mc
+    hist = {k: [0.008] * 60 for k in ("cdi", "ibov", "sp500_brl")} | {"ipca": [0.004] * 60}
+    out = mc.simulate(hist, initial=100_000, contributions=ramp(), target_real=0.06, tax_ratio=1.0,
+                      monthly_expense=0, age_now=40, inss_age=65, end_age=60)
+    assert out["at_retirement"][50] == pytest.approx(pj.simulate(100_000, ramp(), 0.06)[-1], abs=0.01)
+    assert out["prob_success"] == 1.0
+
+
+def test_mc_more_spending_less_success_and_safe_expense_is_consistent():
+    from analyzer.planner import retirement_mc as mc
+    kw = dict(initial=100_000, contributions=ramp(), target_real=0.05, tax_ratio=0.9, age_now=40, inss_age=65,
+              paths=500)
+    lean = mc.simulate(_flat_history(), monthly_expense=6_000, **kw)
+    fat = mc.simulate(_flat_history(), monthly_expense=20_000, **kw)
+    assert lean["prob_success"] > fat["prob_success"]
+    safe = lean["safe_monthly_expense"]
+    assert mc.simulate(_flat_history(), monthly_expense=safe, **kw)["prob_success"] >= 0.9
+    assert mc.simulate(_flat_history(), monthly_expense=safe * 1.05, **kw)["prob_success"] < 0.9
+    assert lean["p10"][-1] <= lean["p50"][-1] <= lean["p90"][-1]
+
+
+def test_mc_inss_benefit_helps_and_short_history_returns_none():
+    from analyzer.planner import retirement_mc as mc
+    kw = dict(initial=100_000, contributions=ramp(), target_real=0.04, tax_ratio=0.9, age_now=40, inss_age=65,
+              monthly_expense=15_000, paths=500)
+    assert mc.simulate(_flat_history(), inss_monthly=5_000, **kw)["prob_success"] >= \
+        mc.simulate(_flat_history(), **kw)["prob_success"]
+    assert mc.simulate({"ipca": [0.0] * 10}, **kw) is None
+
+
+def test_plan_includes_monte_carlo_only_with_history():
+    assert pj.Plan(initial=100_000, steps=RAMP).run()["monte_carlo"] is None
+    out = pj.Plan(initial=100_000, steps=RAMP, history=_flat_history())
+    mc = out.run()["monte_carlo"]
+    assert mc["retirement_age"] == 60 and len(mc["ages"]) == 55

@@ -227,3 +227,14 @@ button.link { background:none; border:0; padding:0; color:var(--accent-ink); fon
 .transcript-p { line-height:1.65; margin:0 0 12px; max-width:80ch; }
 .ts { display:inline-block; min-width:52px; margin-right:8px; font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--accent-ink); text-decoration:none; }
 @media (max-width: 820px) { .videos { grid-template-columns:1fr; } .video-list { position:static; max-height:320px; } }
+
+/* Modal (dialog nativo) */
+dialog.modal { width:min(1100px, 96vw); max-height:90vh; overflow:auto; padding:18px 20px; border:1px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); box-shadow:0 24px 60px -16px rgba(30,20,60,.45); }
+dialog.modal::backdrop { background:rgba(15,12,30,.45); }
+dialog.modal .modal-head { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; }
+dialog.modal .modal-head h3 { margin:0 0 4px; }
+dialog.modal table { margin:8px 0 12px; }
+button.linklike { padding:0; border:0; background:none; color:inherit; text-align:left; cursor:pointer; }
+button.linklike .small { color:var(--accent-ink); white-space:nowrap; }
+button.linklike:hover b { text-decoration:underline; }
+dialog.modal td.nowrap { white-space:nowrap; }

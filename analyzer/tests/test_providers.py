@@ -42,3 +42,15 @@ def test_secrets_saved_privately_and_override_env(monkeypatch, tmp_path):
         assert (tmp_path / "secrets.json").stat().st_mode & 0o777 == 0o600
     config.save_secrets({"OPENAI_API_KEY": None})
     assert config.secret("OPENAI_API_KEY") == "do-ambiente"
+
+
+def test_plan_queue_follows_digest_until_chosen(monkeypatch):
+    saved = {"llm_priority": {"news": ["ollama"], "digest": ["claude", "ollama"]}, "llm_provider": "ollama"}
+    monkeypatch.setattr(config, "setting", lambda key, default=None: saved.get(key, default))
+    assert config.llm_priority()["plan"] == ["claude", "ollama"]
+    assert providers.provider_for("plan").names == ["claude", "ollama"]
+
+    saved["llm_priority"]["plan"] = ["ollama"]
+    assert config.llm_priority()["plan"] == ["ollama"]
+    assert providers.provider_for("plan").names == ["ollama"]
+    assert providers.provider_for("video_long").names == ["claude", "ollama"]

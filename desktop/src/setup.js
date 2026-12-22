@@ -34,7 +34,7 @@ async function refresh() {
   $("prereqs").replaceChildren(...state.prereqs.map((p) => {
     const line = el("div", "", "line");
     const mark = p.ready ? "✓" : p.optional ? "–" : "✗";
-    line.append(el("span", `${mark} ${p.label}${p.optional && !p.ready ? " (opcional: você salvou uma chave de IA)" : ""}`,
+    line.append(el("span", `${mark} ${p.label}${p.optional && !p.ready ? (state.hasCloudAi ? " (opcional: você salvou uma chave de IA)" : " (opcional, mas sem IA o app não funciona direito)") : ""}`,
       p.ready ? "ok" : p.optional ? "muted" : "bad"));
     if (!p.ready) {
       const button = el("button", p.installed ? "Iniciar" : "Instalar");
@@ -47,7 +47,7 @@ async function refresh() {
     return line;
   }));
   $("install").disabled = installing || !state.prereqs.every((p) => p.ready || p.optional);
-  $("aiNotice").hidden = state.prereqs.some((p) => p.id === "ollama" && p.ready);
+  $("aiNotice").hidden = state.hasCloudAi || state.prereqs.some((p) => p.id === "ollama" && p.ready);
   $("wingetTerms").hidden = state.platform !== "win32";
   $("installed").textContent = state.installed ? "✓ instalado" : "";
   document.querySelectorAll(".needs-install").forEach((n) => { n.disabled = !state.installed; });

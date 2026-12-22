@@ -55,15 +55,24 @@ RULES = [
     Rule("limite_dividendos_mes", 50_000, "brl", "imposto", "Dividendos por empresa por mês sem retenção",
          r"dividendos.{0,60}50 mil|15\.270",
          "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/l15270.htm"),
+    Rule("ir_cri_novos", 0.05, "pct", "imposto", "IR de FIIs sobre CRIs emitidos desde 2027 (Lei 15.588/2026)",
+         r"\bCRIs?\b|15\.588", "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/lei/l15588.htm"),
     Rule("iof_remessa", 0.011, "pct", "imposto", "IOF na remessa para investir no exterior", r"\bIOF\b"),
     Rule("custodia_tesouro", 0.002, "pct", "custo", "Custódia da B3 no Tesouro Direto, ao ano",
          r"Tesouro Direto.{0,60}(taxa|cust[oó]dia)|cust[oó]dia.{0,40}B3"),
     Rule("spread_cambio", 0.005, "pct", "custo", "Spread de câmbio estimado na remessa", r"spread.{0,30}c[aâ]mbio"),
     Rule("taxa_bova11", 0.001, "pct", "custo", "Taxa de administração do BOVA11, ao ano", r"BOVA11"),
+    Rule("taxa_xfix11", 0.003, "pct", "custo", "Taxa de administração do XFIX11 (ETF de FIIs), ao ano", r"XFIX11",
+         "https://web.xpi.com.br/etfs/wp-content/uploads/sites/10/2020/12/Regulamento-XFIX11.pdf"),
+    Rule("ir_etf_fii", 0.20, "pct", "imposto", "IR sobre o ganho em ETF de FIIs (XFIX11), na venda",
+         r"ETF.{0,40}(FII|fundos imobili[aá]rios|IFIX)",
+         "https://investnews.com.br/investimentos/imposto-sobre-etf-bdr-exterior/"),
     Rule("taxa_ivvb11", 0.0023, "pct", "custo", "Taxa de administração do IVVB11, ao ano", r"IVVB11"),
     Rule("taxa_wrld11", 0.0036, "pct", "custo", "Taxa de administração do WRLD11, ao ano", r"WRLD11"),
     Rule("taxa_vt", 0.0006, "pct", "custo", "Taxa (expense ratio) do VT, ao ano", r"\bVT\b|Vanguard Total World"),
     Rule("taxa_bnd", 0.0003, "pct", "custo", "Taxa (expense ratio) do BND, ao ano", r"\bBND\b"),
+    Rule("taxa_previdencia", 0.008, "pct", "hipotese", "Taxa de administração de um PGBL de renda fixa barato",
+         auto=False),
     Rule("inflacao_longo_prazo", 0.04, "pct", "hipotese", "Inflação de longo prazo depois do Focus", auto=False),
     Rule("juro_real_neutro", 0.055, "pct", "hipotese", "Juro real do IPCA+ considerado normal", auto=False),
 ]
@@ -248,7 +257,7 @@ def refresh(force: bool = False) -> int:
             except Exception as exc:
                 log.info("regra: página %s indisponível: %s", url, exc)
         prompt = _prompt(due, news, pages)
-        text, by, source_text = provider_for("digest").write(SYSTEM, prompt), "ia-noticias", prompt
+        text, by, source_text = provider_for("plan").write(SYSTEM, prompt), "ia-noticias", prompt
     checks = parse(text)
     current_rows = {r["key"]: r for r in due}
     changed = 0

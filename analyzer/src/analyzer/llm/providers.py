@@ -225,5 +225,6 @@ class FallbackProvider:
 
 
 def provider_for(task: str) -> FallbackProvider:
-    """task: news | digest | video_long"""
-    return FallbackProvider(llm_priority()["news" if task == "news" else "digest"])
+    """task: news | digest | plan | video_long (vídeos longos usam a fila do resumo)"""
+    priority = llm_priority()
+    return FallbackProvider(priority.get(task) or priority["digest"])

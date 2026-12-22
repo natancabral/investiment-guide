@@ -6,18 +6,19 @@ Os percentuais e hipóteses são escolhas deste projeto: ajuste aqui.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 
 import numpy as np
 
-from analyzer.planner import rules, tax
+from analyzer.planner import ladder, rules, tax, valuation
 
 LABELS = {"reserva": "Reserva pessoal", "selic": "Pós-fixado (Tesouro Selic)", "ipca": "Inflação (Tesouro IPCA+)",
           "pre": "Prefixado", "acoes": "Ações Brasil", "fiis": "Fundos imobiliários", "exterior": "Exterior",
-          "cripto": "Cripto"}
+          "cripto": "Cripto", "pgbl": "Previdência (PGBL)"}
 RISK = {"reserva": "baixo", "selic": "baixo", "ipca": "médio", "pre": "médio", "acoes": "alto", "fiis": "médio",
-        "exterior": "alto", "cripto": "muito alto"}
+        "exterior": "alto", "cripto": "muito alto", "pgbl": "baixo"}
 WHY = {
     "selic": "Acompanha a Selic, oscila muito pouco e pode ser resgatado a qualquer dia.",
     "ipca": "Trava um ganho acima da inflação se levado até o vencimento; antes disso o preço oscila.",
@@ -43,6 +44,8 @@ RESERVE_PCT = {"conservador": 0.30, "moderado": 0.20, "arrojado": 0.10}
 RISKY = ("acoes", "fiis", "exterior", "cripto")
 STOCK_COUNT = {"conservador": 0, "moderado": 3, "arrojado": 4}
 FII_COUNT = {"conservador": 1, "moderado": 2, "arrojado": 3}
+FII_ETF = "XFIX11"         # ETF do IFIX: base diversificada da parte de FIIs, como o BOVA11 nas ações
+FII_ETF_SHARE = {"conservador": 0.6, "moderado": 0.4, "arrojado": 0.4}  # parte dos FIIs que vai para o ETF
 SCENARIOS = ("pessimista", "base", "otimista")
 SELIC_SPREAD = (-0.015, 0.0, 0.01)  # Selic do cenário: pessimista 1,5 p.p. abaixo, otimista 1 p.p. acima
 GLIDE_YEARS = 5            # depois do último ano do Focus, juro real e inflação convergem ao longo prazo nesse prazo
@@ -57,7 +60,8 @@ MAX_TILT = 0.30            # no máximo 30% de ações e FIIs vão para o IPCA+ 
 MC_PATHS = 1000
 # Simulação: de onde vem a oscilação de cada classe (série histórica, multiplicador)
 DEVIATION = {"reserva": ("cdi", 1.0), "selic": ("cdi", 1.0), "pre": ("cdi", 1.0), "ipca": ("cdi", 1.0),
-             "acoes": ("ibov", 1.0), "fiis": ("ibov", 0.6), "exterior": ("sp500_brl", 1.0), "cripto": ("ibov", 3.0)}
+             "acoes": ("ibov", 1.0), "fiis": ("ibov", 0.6), "exterior": ("sp500_brl", 1.0), "cripto": ("ibov", 3.0),
+             "pgbl": ("cdi", 1.0)}
 # Marcação a mercado de IPCA+ e prefixado na simulação: o juro do título oscila em volta da taxa contratada
 YIELD_VOL = 0.012          # desvio do juro do título em 12 meses (1,2 ponto)
 YIELD_EQUITY_CORR = 0.5    # o juro tende a subir quando a bolsa cai (crises no Brasil)
@@ -71,6 +75,11 @@ STRESS = (
     ("Crise no Brasil", "Os dois juntos; o dólar sobe e segura o exterior",
      {"acoes": -0.50, "fiis": -0.30, "exterior": 0.0, "cripto": -0.70}, RATE_SHOCK),
 )
+AI_MAX_SHIFT = 0.10        # a análise da IA move cada classe no máximo 10 pontos percentuais
+CRI_ROLLOVER_YEARS = 5     # FIIs de papel renovam os CRIs em ~5 anos: o IR de 5% dos CRIs novos chega aos poucos
+PGBL_MAX_SHARE = 0.5       # no máximo metade do aporte mensal vai para o PGBL; o resto segue o plano
+REFUND_MONTH = 5           # a restituição do IR cai por volta de maio do ano seguinte e volta para o plano
+IR_EXEMPT_MONTHLY = 5_000  # renda mensal isenta de IR (Lei 15.270/2025): abaixo disso o PGBL não devolve nada
 # Tipo de cada FII acompanhado: a lista de compras escolhe no máximo um por tipo
 FII_KIND = {"MXRF11": "papel", "KNCR11": "papel", "KNIP11": "papel", "CPTS11": "papel", "IRDM11": "papel",
             "RECR11": "papel", "HGCR11": "papel", "KNSC11": "papel", "HGLG11": "logística", "BTLG11": "logística",
@@ -92,6 +101,8 @@ class Answers:
     cripto: bool = False
     drop_reaction: str = "espero"     # vendo | espero | compro
     max_drop: float | None = None     # maior queda que aguenta ver sem vender (0.15 = 15%); None = não sabe
+    pgbl: bool = False                # faz a declaração completa e contribui ao INSS: o plano avalia o PGBL
+    use_portfolio: bool = True        # descontar a carteira importada da B3 da compra de hoje
     gross_income: float = 0.0         # opcional, só para o desconto do PGBL
 
 
@@ -199,6 +210,32 @@ def _ipca_options(market: dict, horizon_end: date) -> list[dict]:
                   key=lambda b: b["maturity"], reverse=True)
 
 
+def apply_view(weights: dict[str, float], view: dict[str, float]) -> tuple[dict[str, float], dict[str, float]]:
+    """Aplica os ajustes da IA com limites: só classes da carteira, no máximo AI_MAX_SHIFT cada, sem ficar
+    negativa. O que sobrar ou faltar sai do Tesouro Selic; se ele não comportar, os aumentos encolhem."""
+    w = dict(weights)
+    w.setdefault("selic", 0.0)
+    deltas = {}
+    for cls, d in view.items():
+        if cls in w and cls != "selic":
+            deltas[cls] = max(-AI_MAX_SHIFT, min(AI_MAX_SHIFT, d, 1.0), -w[cls])
+    if "selic" in view and "selic" in weights:
+        deltas["selic"] = max(-AI_MAX_SHIFT, min(AI_MAX_SHIFT, view["selic"]), -w["selic"])
+    others = {c: d for c, d in deltas.items() if c != "selic"}
+    selic = deltas.get("selic", 0.0) if not others else -sum(others.values())
+    if w["selic"] + selic < 0:  # aumentos maiores que o Selic comporta: encolhe só os aumentos
+        ups = sum(d for d in others.values() if d > 0)
+        room = w["selic"] - sum(d for d in others.values() if d < 0)  # Selic + o que os cortes liberam
+        k = max(room, 0.0) / ups if ups else 0.0
+        others = {c: d * k if d > 0 else d for c, d in others.items()}
+        selic = -sum(others.values())
+    for c, d in others.items():
+        w[c] += d
+    w["selic"] += selic
+    applied = {c: round(d, 4) for c, d in {**others, "selic": selic}.items() if abs(d) > 1e-6}
+    return {k: round(v, 4) for k, v in w.items() if v > 0.00001}, applied
+
+
 def fit_to_drop(a: Answers, weights: dict[str, float], market: dict) -> tuple[dict[str, float], dict, dict | None]:
     """Ajusta a carteira à queda máxima que a pessoa aguenta, olhando o pior cenário de estresse.
 
@@ -260,8 +297,36 @@ def pick_assets(candidates: list[dict], n: int) -> list[dict]:
 
 
 def pick_fiis(candidates: list[dict], n: int) -> list[dict]:
-    """FIIs de tipos diferentes (papel, logística, shopping...): o setor dos dados é o mesmo para todos."""
-    return pick_assets([{**c, "sector": FII_KIND.get(c["symbol"], c["symbol"])} for c in candidates], n)
+    """FIIs de tipos diferentes (papel, logística, shopping...): o setor dos dados é o mesmo para todos.
+
+    Com um FII só, prefere um de imóveis: um de papel sozinho concentra risco de crédito e, desde 2027, paga 5%
+    de IR sobre os CRIs novos (Lei 15.588/2026).
+    """
+    tagged = [{**c, "sector": FII_KIND.get(c["symbol"], c["symbol"])} for c in candidates]
+    if n == 1 and (brick := [c for c in tagged if c["sector"] != "papel"]):
+        return pick_assets(brick, 1)
+    return pick_assets(tagged, n)
+
+
+def fii_etf_share(a: Answers, market: dict | None) -> float:
+    """Parte dos FIIs do plano no ETF do IFIX (tudo, se não houver FII na lista acompanhada)."""
+    fiis = pick_fiis((market or {}).get("fiis", []), FII_COUNT[a.profile])
+    return FII_ETF_SHARE[a.profile] if fiis else 1.0
+
+
+def fii_paper_share(a: Answers, market: dict) -> float:
+    fiis = pick_fiis(market.get("fiis", []), FII_COUNT[a.profile])
+    # só a parte em FIIs avulsos: o ETF segue o IFIX inteiro
+    direct = 1 - fii_etf_share(a, market)
+    return direct * sum(f["sector"] == "papel" for f in fiis) / len(fiis) if fiis else 0.0
+
+
+def _br(iso: str | None) -> str:
+    """2026-12-18 -> 18/12/2026 (datas no texto seguem o formato brasileiro)."""
+    if not iso:
+        return "—"
+    y, m, d = str(iso)[:10].split("-")
+    return f"{d}/{m}/{y}"
 
 
 def _line(cls: str, name: str, amount: float, price: float | None = None, note: str = "",
@@ -290,8 +355,8 @@ def shopping_list(a: Answers, amounts: dict[str, float], market: dict) -> list[d
             bond = market.get("chosen", {}).get(cls) or pick_bond(market.get("bonds", []), kind, end)
             if bond:
                 rate = f"{bond['buy_rate']:.2f}".replace(".", ",")
-                out.append(_line(cls, bond["bond"], amount, note=f"Taxa de {bond['date']}: {label}{rate}% a.a. "
-                                                                 f"Vence em {bond['maturity']}."))
+                out.append(_line(cls, bond["bond"], amount, note=f"Taxa de {_br(bond['date'])}: {label}{rate}% a.a. "
+                                                                 f"Vence em {_br(bond['maturity'])}."))
             else:
                 out.append(_line(cls, "Tesouro Selic (não há título deste tipo que vença no seu prazo)", amount))
         elif cls == "acoes":
@@ -304,10 +369,11 @@ def shopping_list(a: Answers, amounts: dict[str, float], market: dict) -> list[d
                                  f"Sinal da plataforma: {s.get('zone', '—')}. {s.get('sector') or ''}".strip()))
         elif cls == "fiis":
             fiis = pick_fiis(market.get("fiis", []), FII_COUNT[a.profile])
-            if not fiis:
-                out.append(_line(cls, "FII diversificado (sem sinais calculados ainda)", amount))
+            core = amount if not fiis else amount * FII_ETF_SHARE[a.profile]
+            out.append(_line(cls, f"{FII_ETF} (ETF de FIIs, índice IFIX)", core, prices.get(FII_ETF),
+                             "Base diversificada: vários FIIs de uma vez."))
             for f in fiis:
-                out.append(_line(cls, f["symbol"], amount / len(fiis), prices.get(f["symbol"]),
+                out.append(_line(cls, f["symbol"], (amount - core) / len(fiis), prices.get(f["symbol"]),
                                  f"Sinal da plataforma: {f.get('zone', '—')}. Tipo: {f['sector']}."))
         elif cls == "exterior":
             if a.exterior_via == "fora":
@@ -321,6 +387,10 @@ def shopping_list(a: Answers, amounts: dict[str, float], market: dict) -> list[d
                 out.append(_line(cls, "WRLD11", amount / 2, prices.get("WRLD11"),
                                  "Ações de vários países, comprado na B3."))
                 out.append(_line(cls, "IVVB11", amount / 2, prices.get("IVVB11"), "S&P 500 (EUA), comprado na B3."))
+        elif cls == "pgbl":
+            out.append(_line(cls, "PGBL de renda fixa, tabela regressiva", amount,
+                             note="Abate do IR até 12% da renda bruta (declaração completa). Escolha taxa de "
+                                  "administração baixa e não resgate antes de 10 anos (IR de 10% sobre o total)."))
         elif cls == "cripto":
             for symbol, share in (("BTCUSDT", 0.7), ("ETHUSDT", 0.3)):
                 usd, fx = prices.get(symbol), market.get("usdbrl")
@@ -346,7 +416,7 @@ def real_rates(history: dict) -> dict[str, tuple[float, float, float]]:
         base = min((h["p50"] + 0.05) / 2, 0.06)
         return (min(h["p10"], 0.0), base, max(min((h["p90"] + 0.05) / 2, 0.09), base))
 
-    return {"reserva": selic, "selic": selic, "ipca": (0.04, 0.05, 0.06), "pre": selic,
+    return {"reserva": selic, "selic": selic, "pgbl": selic, "ipca": (0.04, 0.05, 0.06), "pre": selic,
             "acoes": equity("ibov"), "fiis": (0.01, 0.05, 0.07), "exterior": equity("sp500_brl"),
             "cripto": (-0.20, 0.03, 0.10)}
 
@@ -380,12 +450,14 @@ def macro_path(market: dict, horizon: int) -> list[tuple[float, float]]:
     return out
 
 
-def yearly_rates(market: dict, horizon: int, locked: bool = True,
-                 fees: dict[str, float] | None = None) -> dict[str, list[list[float]]]:
+def yearly_rates(market: dict, horizon: int, locked: bool = True, fees: dict[str, float] | None = None,
+                 paper_share: float = 0.0) -> dict[str, list[list[float]]]:
     """classe -> cenário -> retorno NOMINAL de cada ano, já sem taxas de administração e custódia.
 
     locked=True: o dinheiro de hoje compra o título disponível, cuja taxa vale até o vencimento (depois, longo
-    prazo). locked=False: compras futuras, que pagam a taxa de longo prazo e não a de hoje.
+    prazo). locked=False: compras futuras, que pagam a taxa de longo prazo e não a de hoje. `paper_share` é a
+    parte dos FIIs em fundos de papel: eles pagam 5% de IR sobre os CRIs emitidos desde 2027 (Lei 15.588/2026),
+    o que tira uma fatia crescente do rendimento até a carteira de CRIs se renovar.
     """
     custody = rules.value("custodia_tesouro")
     fees = {"ipca": custody, "pre": custody} if fees is None else fees
@@ -398,23 +470,30 @@ def yearly_rates(market: dict, horizon: int, locked: bool = True,
         for cls, reals in long.items():
             for i, real in enumerate(reals):
                 rate = (1 + real) * (1 + ipca) - 1
-                if cls in ("reserva", "selic", "pre"):
+                if cls in ("reserva", "selic", "pre", "pgbl"):
                     rate = selic + SELIC_SPREAD[i]
                 bond = contracted.get(cls)
                 if bond and year <= bond["until"]:
                     rate = bond["rate"] if cls == "pre" else (1 + bond["rate"]) * (1 + ipca) - 1
+                if cls == "fiis" and paper_share:
+                    ramp = min((y + 1) / CRI_ROLLOVER_YEARS, 1.0)
+                    rate -= paper_share * rules.value("ir_cri_novos") * (1 - FII_PRICE_SHARE) * rate * ramp
                 out[cls][i].append(rate - fees.get(cls, 0.0))
     return out
 
 
-def tax_rate(cls: str, months_held: int) -> float:
+def tax_rate(cls: str, months_held: int, fii_etf: float = 0.0) -> float:
     """Alíquota efetiva sobre o ganho no resgate (isenções mensais ficam em _after_tax)."""
     if cls in ("reserva", "selic", "ipca", "pre"):
         days = max(months_held, 1) * 30
         key = "ir_rf_180" if days <= 180 else "ir_rf_360" if days <= 360 else "ir_rf_720" if days <= 720 else "ir_rf_long"
         return rules.value(key)
+    if cls == "pgbl":
+        return tax.pgbl_regressive_rate(months_held / 12)
     if cls == "fiis":
-        return rules.value("ir_fii_cota") * FII_PRICE_SHARE
+        # FII direto: só a valorização da cota paga IR. ETF de FIIs (XFIX11): não distribui, reinveste os
+        # rendimentos, então todo o ganho paga IR na venda.
+        return rules.value("ir_fii_cota") * (1 - fii_etf) * FII_PRICE_SHARE + rules.value("ir_etf_fii") * fii_etf
     return rules.value({"exterior": "ir_exterior", "cripto": "ir_cripto"}.get(cls, "ir_acoes"))
 
 
@@ -422,7 +501,7 @@ def stock_share(profile: str) -> float:
     return STOCK_PICK_SHARE if STOCK_COUNT[profile] else 0.0
 
 
-def class_fees(a: Answers) -> dict[str, float]:
+def class_fees(a: Answers, market: dict | None = None) -> dict[str, float]:
     """Custo anual que sai do retorno: custódia do Tesouro e taxa de administração dos ETFs."""
     r = rules.value
     if a.exterior_via == "fora":
@@ -431,7 +510,8 @@ def class_fees(a: Answers) -> dict[str, float]:
         ext = (r("taxa_ivvb11") + r("taxa_wrld11")) / 2
     custody = r("custodia_tesouro")
     return {"reserva": custody, "selic": custody, "ipca": custody, "pre": custody,
-            "acoes": (1 - stock_share(a.profile)) * r("taxa_bova11"), "exterior": ext}
+            "acoes": (1 - stock_share(a.profile)) * r("taxa_bova11"), "fiis": fii_etf_share(a, market) * r("taxa_xfix11"),
+            "exterior": ext, "pgbl": r("taxa_previdencia")}
 
 
 def _index(growth: np.ndarray) -> np.ndarray:
@@ -443,18 +523,17 @@ def _monthly(rates: list[float]) -> np.ndarray:
     return np.repeat((1 + np.asarray(rates, float)) ** (1 / 12), 12)[None, :]
 
 
-def _lots(cls: str, initial: float, monthly: float, locked: np.ndarray, later: np.ndarray,
-          entry: float = 0.0, mtm: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _lots(cls: str, values: np.ndarray, locked: np.ndarray, later: np.ndarray, entry: float = 0.0,
+          mtm: np.ndarray | None = None, fii_etf: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(investido, saldo bruto, IR devido) por caminho, ao fim de cada ano: arrays (caminhos, anos).
 
-    Cada aporte tem seu prazo de IR e sua taxa: os dos primeiros LOCK_MONTHS meses crescem por `locked`
-    (título de hoje); os seguintes, por `later`. `entry` é o custo de entrada (câmbio) sobre cada aporte.
-    `mtm` (caminhos, meses + 1) é o fator de marcação a mercado do título de hoje antes do vencimento.
+    `values[m]` é o que entra no mês m (0 = hoje). Cada aporte tem seu prazo de IR e sua taxa: os dos primeiros
+    LOCK_MONTHS meses crescem por `locked` (título de hoje); os seguintes, por `later`. `entry` é o custo de
+    entrada (câmbio) sobre cada aporte. `mtm` (caminhos, meses + 1) é o fator de marcação a mercado do título de
+    hoje antes do vencimento. No PGBL o IR incide sobre o valor todo resgatado, não só sobre o ganho.
     """
     paths, months = locked.shape[0], locked.shape[1] - 1
-    values = np.full(months + 1, float(monthly))
-    values[0] = initial
-    rates = np.array([tax_rate(cls, m) for m in range(months + 1)])
+    rates = np.array([tax_rate(cls, m, fii_etf) for m in range(months + 1)])
     invested, gross, due = [], [], []
     for end in range(12, months + 1, 12):
         starts = np.arange(end + 1)
@@ -463,19 +542,17 @@ def _lots(cls: str, initial: float, monthly: float, locked: np.ndarray, later: n
         growth = np.where(early, held / locked[:, :end + 1], later[:, [end]] / later[:, :end + 1])
         v = values[:end + 1]
         now = v * (1 - entry) * growth
+        base = now if cls == "pgbl" else np.maximum(now - v, 0.0)
         invested.append(np.full(paths, v.sum()))
         gross.append(now.sum(axis=1))
-        due.append((rates[end - starts] * np.maximum(now - v, 0.0)).sum(axis=1))
+        due.append((rates[end - starts] * base).sum(axis=1))
     return np.array(invested).T, np.array(gross).T, np.array(due).T
 
 
-def _path_value(initial: float, monthly: float, locked: np.ndarray, later: np.ndarray, entry: float = 0.0,
+def _path_value(values: np.ndarray, locked: np.ndarray, later: np.ndarray, entry: float = 0.0,
                 mtm: np.ndarray | None = None) -> np.ndarray:
     """Saldo bruto de cada mês (caminhos, meses + 1), para medir a queda no caminho."""
-    months = locked.shape[1] - 1
-    values = np.full(months + 1, float(monthly))
-    values[0] = initial
-    early = np.arange(months + 1) < LOCK_MONTHS
+    early = np.arange(len(values)) < LOCK_MONTHS
     held = np.cumsum(np.where(early, values / locked, 0.0), axis=1) * locked * (1.0 if mtm is None else mtm)
     bought_later = np.cumsum(np.where(early, 0.0, values / later), axis=1) * later
     return (held + bought_later) * (1 - entry)
@@ -512,10 +589,16 @@ def _after_tax(cls: str, gross: np.ndarray, due: np.ndarray, profile: str) -> np
     return gross - due * (1 - share * exempt)
 
 
+def _schedule(months: int, initial: float, monthly: float) -> np.ndarray:
+    values = np.full(months + 1, float(monthly))
+    values[0] = initial
+    return values
+
+
 def simulate_class(cls: str, initial: float, monthly: float, rates: list[float]) -> list[tuple[float, float, float]]:
     """(investido, saldo bruto, saldo líquido de IR) ao fim de cada ano, sem isenções. Cada aporte tem seu prazo."""
     idx = _index(_monthly(rates))
-    inv, gross, due = _lots(cls, initial, monthly, idx, idx)
+    inv, gross, due = _lots(cls, _schedule(idx.shape[1] - 1, initial, monthly), idx, idx)
     return [(float(i), float(g), float(g - d)) for i, g, d in zip(inv[0], gross[0], due[0], strict=True)]
 
 
@@ -533,17 +616,42 @@ def _entry(a: Answers) -> dict[str, float]:
     return {"exterior": cost} if a.exterior_via == "fora" else {}
 
 
-def project(a: Answers, weights: dict[str, float], market: dict) -> list[dict]:
-    parts = _parts(a, weights)
-    fees, entry = class_fees(a), _entry(a)
-    now_rates = yearly_rates(market, a.horizon_years, True, fees)
-    later_rates = yearly_rates(market, a.horizon_years, False, fees)
+def flows(a: Answers, weights: dict[str, float], buys: dict[str, float] | None = None,
+          pg: dict | None = None) -> dict[str, np.ndarray]:
+    """O que entra em cada classe a cada mês.
+
+    Hoje entra o investimento inicial (ou as compras que completam a carteira atual, `buys`). Todo mês entra o
+    aporte, menos a parte do PGBL quando ele é usado; a restituição do IR do PGBL volta ao plano em maio de cada
+    ano seguinte, dividida pelos percentuais.
+    """
+    months = 12 * a.horizon_years
+    used = pg if pg and pg.get("used") else None
+    regular = a.monthly - (used["monthly"] if used else 0.0)
+    refund = np.zeros(months + 1)
+    if used:
+        for m in range(12 + REFUND_MONTH, months + 1, 12):
+            refund[m] = used["refund_year"]
+    out = {}
+    for c, p in _parts(a, weights).items():
+        values = _schedule(months, a.initial * p if buys is None else buys.get(c, 0.0), regular * p)
+        out[c] = values + refund * p
+    if used:
+        out["pgbl"] = _schedule(months, 0.0, used["monthly"])
+    return out
+
+
+def project(a: Answers, weights: dict[str, float], market: dict, buys: dict[str, float] | None = None,
+            pg: dict | None = None) -> list[dict]:
+    fees, entry, paper = class_fees(a, market), _entry(a), fii_paper_share(a, market)
+    etf = fii_etf_share(a, market)
+    now_rates = yearly_rates(market, a.horizon_years, True, fees, paper)
+    later_rates = yearly_rates(market, a.horizon_years, False, fees, paper)
     runs: dict[str, list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = {}
-    for c, p in parts.items():
+    for c, values in flows(a, weights, buys, pg).items():
         runs[c] = []
         for i in range(3):
-            inv, gross, due = _lots(c, a.initial * p, a.monthly * p, _index(_monthly(now_rates[c][i])),
-                                    _index(_monthly(later_rates[c][i])), entry.get(c, 0.0))
+            inv, gross, due = _lots(c, values, _index(_monthly(now_rates[c][i])),
+                                    _index(_monthly(later_rates[c][i])), entry.get(c, 0.0), fii_etf=etf)
             runs[c].append((inv[0], gross[0], _after_tax(c, gross, due, a.profile)[0]))
     prices = 1.0
     invested_today = a.initial
@@ -551,7 +659,7 @@ def project(a: Answers, weights: dict[str, float], market: dict) -> list[dict]:
     for y, (inflation, _) in enumerate(macro_path(market, a.horizon_years)):
         mid_year = prices * (1 + inflation) ** 0.5
         prices *= 1 + inflation
-        row = {"year": y + 1, "invested": round(float(sum(r[1][0][y] for r in runs.values())), 2)}
+        row = {"year": y + 1, "invested": round(a.initial + a.monthly * 12 * (y + 1), 2)}
         invested_today += a.monthly * 12 / mid_year  # aportes do ano, pelo preço do meio do ano
         row["invested_today"] = round(invested_today, 2)
         for i, name in enumerate(SCENARIOS):
@@ -560,12 +668,13 @@ def project(a: Answers, weights: dict[str, float], market: dict) -> list[dict]:
         row["pessimista_today"] = round(row["pessimista"] / prices, 2)
         row["tax"] = round(float(sum(r[1][1][y] - r[1][2][y] for r in runs.values())), 2)
         row["reserve"] = round(float(runs["reserva"][1][2][y]), 2) if "reserva" in runs else 0.0
+        row["pgbl"] = round(float(runs["pgbl"][1][2][y]), 2) if "pgbl" in runs else 0.0
         out.append(row)
     return out
 
 
-def monte_carlo(a: Answers, weights: dict[str, float], market: dict, paths: int = MC_PATHS,
-                seed: int = 7) -> dict | None:
+def monte_carlo(a: Answers, weights: dict[str, float], market: dict, paths: int = MC_PATHS, seed: int = 7,
+                buys: dict[str, float] | None = None, pg: dict | None = None) -> dict | None:
     """Mil futuros possíveis, em dinheiro de hoje e já sem IR.
 
     A tendência de cada classe é a do cenário base (Focus, títulos de hoje, longo prazo); a oscilação vem do
@@ -591,16 +700,18 @@ def monte_carlo(a: Answers, weights: dict[str, float], market: dict, paths: int 
     yearly_ipca = np.repeat([i for i, _ in path], 12)
     ipca_m = (1 + yearly_ipca) ** (1 / 12) - 1 + dev_ipca[rows]
     deflator = _index(1 + ipca_m)
-    fees, entry = class_fees(a), _entry(a)
-    tables = {True: yearly_rates(market, horizon, True, fees), False: yearly_rates(market, horizon, False, fees)}
+    fees, entry, paper = class_fees(a, market), _entry(a), fii_paper_share(a, market)
+    etf = fii_etf_share(a, market)
+    tables = {True: yearly_rates(market, horizon, True, fees, paper),
+              False: yearly_rates(market, horizon, False, fees, paper)}
     year_of_month = date.today().year + 1 + np.arange(months) // 12
     yields = _yield_moves(rng, dev["ibov"][rows], months)
     elapsed = np.arange(months + 1)
     total = np.zeros((paths, horizon))
-    contrib = np.full(months + 1, float(a.monthly))
-    contrib[0] = a.initial
     value = np.zeros((paths, months + 1))
-    for c, p in _parts(a, weights).items():
+    plan_flows = flows(a, weights, buys, pg)
+    contrib = sum(plan_flows.values())
+    for c, values in plan_flows.items():
         src, scale = DEVIATION[c]
         noise = dev[src][rows] * scale
         grown = {}
@@ -621,20 +732,21 @@ def monte_carlo(a: Answers, weights: dict[str, float], market: dict, paths: int 
         if bond:
             left = np.maximum(years_left(bond) - elapsed / 12, 0.0)
             mtm = ((1 + bond["rate"]) / np.maximum(1 + bond["rate"] + yields, 0.5)) ** left
-        _, gross, due = _lots(c, a.initial * p, a.monthly * p, grown[True], grown[False], entry.get(c, 0.0), mtm)
+        _, gross, due = _lots(c, values, grown[True], grown[False], entry.get(c, 0.0), mtm, etf)
         total += _after_tax(c, gross, due, a.profile)
-        value += _path_value(a.initial * p, a.monthly * p, grown[True], grown[False], entry.get(c, 0.0), mtm)
+        value += _path_value(values, grown[True], grown[False], entry.get(c, 0.0), mtm)
     drops = max_drawdown(value, contrib)
     ends = np.arange(12, months + 1, 12)
+    own = _schedule(months, a.initial, a.monthly)  # só o que saiu do bolso (sem a restituição do PGBL)
     real_net = total / deflator[:, ends]
-    real_in = np.cumsum(contrib / deflator, axis=1)[:, ends]
+    real_in = np.cumsum(own / deflator, axis=1)[:, ends]
     q = np.percentile(real_net, [10, 50, 90], axis=0)
     return {
         "paths": paths,
         "years": [{"year": y + 1, "p10": round(float(q[0, y]), 2), "p50": round(float(q[1, y]), 2),
                    "p90": round(float(q[2, y]), 2)} for y in range(horizon)],
         "prob_real_gain": round(float((real_net[:, -1] > real_in[:, -1]).mean()), 3),
-        "prob_nominal_loss": round(float((total[:, -1] < contrib.sum()).mean()), 3),
+        "prob_nominal_loss": round(float((total[:, -1] < own.sum()).mean()), 3),
         "max_drop": {"p50": round(float(np.percentile(drops, 50)), 4), "p90": round(float(np.percentile(drops, 90)), 4)},
         "prob_drop_over_limit": round(float((drops > a.max_drop).mean()), 3) if a.max_drop else None,
     }
@@ -655,7 +767,7 @@ def warnings(a: Answers, weights: dict[str, float], market: dict | None = None, 
         out.append("Sem nada no exterior, todo o dinheiro depende do Brasil e do real. Uma parte em outros países "
                    "costuma subir quando o real cai, o que amortece as crises daqui.")
     fiis = sorted({i["name"] for i in items if i["asset_class"] == "fiis" and i["name"] in FII_KIND})
-    if weights.get("fiis") and len(fiis) == 1:
+    if weights.get("fiis") and len(fiis) == 1 and FII_COUNT[a.profile] > 1:
         out.append(f"Só um FII ({fiis[0]}): se ele tiver um problema, toda a parte de FIIs sofre. Faltam FIIs de "
                    "outros tipos na sua lista acompanhada.")
     if fiis and all(FII_KIND[f] == "papel" for f in fiis):
@@ -682,11 +794,68 @@ def warnings(a: Answers, weights: dict[str, float], market: dict | None = None, 
 
 
 def pgbl(a: Answers) -> dict | None:
+    """Limite de dedução e restituição máxima (quem tem renda informada)."""
     if a.gross_income <= 0:
         return None
     yearly = a.gross_income * 12
     limit = tax.pgbl_deduction_limit(yearly)
-    return {"limit_year": round(limit, 2), "refund_year": round(tax.pgbl_refund(limit, yearly), 2)}
+    marginal = 0.0 if a.gross_income <= IR_EXEMPT_MONTHLY else 0.275
+    return {"limit_year": round(limit, 2), "refund_year": round(tax.pgbl_refund(limit, yearly, marginal), 2),
+            "marginal": marginal}
+
+
+def pgbl_plan(a: Answers, weights: dict[str, float], market: dict, buys: dict[str, float] | None) -> dict | None:
+    """Decide se parte do aporte mensal vai para o PGBL, comparando o fim do prazo com e sem ele (cenário base).
+
+    O PGBL abate até 12% da renda bruta no IR (declaração completa) e a restituição volta para o plano, mas no
+    resgate paga IR sobre o valor todo pela tabela regressiva (35% até 2 anos, 10% depois de 10).
+    """
+    info = pgbl(a)
+    if not info or not a.pgbl or a.monthly <= 0:
+        return None
+    monthly = round(min(info["limit_year"] / 12, a.monthly * PGBL_MAX_SHARE), 2)
+    refund = round(tax.pgbl_refund(monthly * 12, a.gross_income * 12, info["marginal"]), 2)
+    plan = {**info, "monthly": monthly, "refund_year": refund, "used": True}
+    without = project(a, weights, market, buys)[-1]["base"]
+    with_pgbl = project(a, weights, market, buys, plan)[-1]["base"]
+    plan.update(final_with=with_pgbl, final_without=without, gain=round(with_pgbl - without, 2),
+                used=with_pgbl > without and refund > 0)
+    return plan
+
+
+GROUP = {"reserva": "reserva", "selic": "reserva", "ipca": "renda_fixa_longa", "pre": "renda_fixa_longa",
+         "acoes": "acoes_brasil", "fiis": "fiis", "exterior": "exterior", "cripto": "cripto"}
+
+
+def initial_buys(a: Answers, weights: dict[str, float], positions: list[dict]) -> tuple[dict[str, float], dict | None]:
+    """Quanto do investimento inicial vai para cada classe, completando o que falta na carteira importada.
+
+    A meta é a carteira inteira (o que já tem + o que vai pôr) seguir os percentuais do plano. Compra primeiro o
+    que está abaixo da meta, na proporção do que falta; não vende nada. Previdência e "outros" não entram na conta.
+    """
+    total = _total(weights, reserve_share(a))
+    plain = {c: a.initial * w for c, w in total.items()}
+    current: dict[str, float] = {}
+    ignored = 0.0
+    for p in positions:
+        if p["asset_class"] in GROUP.values():
+            current[p["asset_class"]] = current.get(p["asset_class"], 0.0) + p["value"]
+        else:
+            ignored += p["value"]
+    have = sum(current.values())
+    if not a.use_portfolio or have <= 0 or a.initial <= 0:
+        return plain, None
+    target_w: dict[str, float] = {}
+    for c, w in total.items():
+        target_w[GROUP[c]] = target_w.get(GROUP[c], 0.0) + w
+    grand = have + a.initial
+    gaps = {g: max(grand * w - current.get(g, 0.0), 0.0) for g, w in target_w.items()}
+    scale = a.initial / sum(gaps.values())
+    buys = {c: gaps[GROUP[c]] * scale * w / target_w[GROUP[c]] for c, w in total.items()}
+    after = {g: current.get(g, 0.0) + gaps[g] * scale for g in target_w}
+    return buys, {"have": round(have, 2), "ignored": round(ignored, 2), "groups": [
+        {"group": g, "target": round(w, 4), "before": round(current.get(g, 0.0) / have, 4),
+         "after": round(after[g] / grand, 4), "buy": round(gaps[g] * scale, 2)} for g, w in target_w.items()]}
 
 
 def diversification(weights: dict[str, float], share: float, positions: list[dict]) -> list[dict]:
@@ -725,9 +894,25 @@ COST_TYPES = ("corretagem", "custodia")
 def plan_products(a: Answers, weights: dict[str, float]) -> list[str]:
     classes = set(weights) | ({"reserva"} if reserve_share(a) else set())
     products = {p for c in classes for p in FEE_PRODUCTS.get(c, ())}
+    if "fiis" in classes:
+        products.add("etfs")  # a parte de FIIs começa pelo ETF do IFIX (FII_ETF)
     if "exterior" in classes:
         products.add("exterior" if a.exterior_via == "fora" else "etfs")
     return sorted(products)
+
+
+def _b3_only(fee: dict) -> bool:
+    """Custódia que é só o repasse da B3 (igual em todas as corretoras), não uma cobrança da instituição.
+
+    Vale quando a página cita a B3 ou, no Tesouro Direto, quando o valor é exatamente a taxa da B3 (0,20% ao ano).
+    """
+    if fee["fee_type"] != "custodia":
+        return False
+    text = (fee.get("value_text") or "").lower()
+    if "b3" in text:
+        return True
+    rates = {float(m.replace(",", ".")) for m in re.findall(r"(\d+(?:,\d+)?)\s*%", text)}
+    return fee["product"] == "tesouro" and rates == {round(rules.value("custodia_tesouro") * 100, 2)}
 
 
 def where_to_invest(a: Answers, weights: dict[str, float], institutions: list[dict], limit: int = 5) -> dict:
@@ -744,13 +929,17 @@ def where_to_invest(a: Answers, weights: dict[str, float], institutions: list[di
         covered = {f["product"] for f in fees} & set(products)
         if not covered:
             continue
-        paid = [f for f in fees if not f["is_free"]]
+        # a custódia de 0,20% da B3 no Tesouro vale em todas as corretoras: não conta como taxa da instituição
+        paid = [f for f in fees if not f["is_free"] and not _b3_only(f)]
         rows.append({
             "slug": i["slug"], "name": i["name"], "kind": i["kind"], "site": i["site"], "fees_url": i.get("fees_url"),
             "paid": len(paid), "covered": len(covered), "missing": [p for p in products if p not in covered],
-            "fees": sorted(({k: f[k] for k in ("product", "fee_type", "value_text", "is_free")} for f in fees),
+            "fees": sorted(({**{k: f[k] for k in ("product", "fee_type", "value_text", "is_free")}, "b3": _b3_only(f)}
+                            for f in fees),
                            key=lambda f: (f["is_free"], f["product"])),
-            "total_assets": float(i["total_assets"]) if i.get("total_assets") is not None else None,
+            # ativo zerado é falta de dado no IF.data, não um banco sem ativo
+            "total_assets": float(i["total_assets"]) if i.get("total_assets") else None,
+            "bc_name": i.get("bc_name"),  # o ativo é do conglomerado no Banco Central, não só da marca
             "bc_since": str(i["bc_since"]) if i.get("bc_since") else None,
         })
     rows.sort(key=lambda r: (-r["covered"], r["paid"], -(r["total_assets"] or 0), r["name"]))
@@ -765,7 +954,7 @@ def market_note(a: Answers, market: dict) -> dict | None:
     rate, eq = f"{t['ipca_real'] * 100:.2f}".replace(".", ","), f"{t['equity_real'] * 100:.1f}".replace(".", ",")
     moved = f"{t['moved'] * 100:.0f}%"
     if t["strength"] > 0:
-        text = (f"O IPCA+ que vence no seu prazo paga {rate}% acima da inflação, mais que o normal "
+        text = (f"O IPCA+ que vence perto do seu prazo paga {rate}% acima da inflação, mais que o normal "
                 f"({t['neutral'] * 100:.1f}%) e mais que o típico das ações no plano ({eq}%). Por isso {moved} do que "
                 "iria para ações e FIIs foi para o IPCA+.").replace(".5%)", ",5%)")
     else:
@@ -774,25 +963,55 @@ def market_note(a: Answers, market: dict) -> dict | None:
     return {**t, "text": text}
 
 
-def build(a: Answers, market: dict, positions: list[dict]) -> dict:
+def build(a: Answers, market: dict, positions: list[dict], view: dict[str, float] | None = None) -> dict:
     token = rules.use(market.get("rules") or {})
     try:
-        return _build(a, market, positions)
+        return _build(a, market, positions, view)
     finally:
         rules.reset(token)
 
 
-def _build(a: Answers, market: dict, positions: list[dict]) -> dict:
-    weights, market, fit = fit_to_drop(a, allocation(a, market), market)
+def _build(a: Answers, market: dict, positions: list[dict], view: dict[str, float] | None = None) -> dict:
+    model = allocation(a, market)
+    applied = None
+    if view:
+        model, applied = apply_view(model, view)
+    weights, market, fit = fit_to_drop(a, model, market)
     share = reserve_share(a)
+    buys, portfolio = initial_buys(a, weights, positions)
+    pg = pgbl_plan(a, weights, market, buys)
+    pgbl_monthly = pg["monthly"] if pg and pg["used"] else 0.0
 
     def split(total: float) -> dict[str, float]:
         return {"reserva": total * share, **{c: total * (1 - share) * w for c, w in weights.items()}}
 
-    rates = yearly_rates(market, a.horizon_years, True, class_fees(a))
+    rates = yearly_rates(market, a.horizon_years, True, class_fees(a, market), fii_paper_share(a, market))
     average = {LABELS[c]: [(_compound(rates[c][i])) for i in range(3)] for c in weights}
-    today, monthly = shopping_list(a, split(a.initial), market), shopping_list(a, split(a.monthly), market)
-    mc = monte_carlo(a, weights, market)
+    today = shopping_list(a, buys, market)
+    monthly = shopping_list(a, {**split(a.monthly - pgbl_monthly), "pgbl": pgbl_monthly}, market)
+    mc = monte_carlo(a, weights, market, buys=buys, pg=pg)
+    fii_symbols = sorted({i["name"] for i in today + monthly if i["asset_class"] == "fiis"})
+    cdi = market.get("cdi_now") or market.get("selic_now")
+    # o rendimento do FII é isento: compara com o CDI já sem o IR de longo prazo
+    fii_val = valuation.fii_valuation(fii_symbols, market.get("fii_metrics", []), FII_KIND,
+                                      valuation.long_real_rate(market.get("bonds", [])),
+                                      cdi * (1 - rules.value("ir_rf_long")) if cdi else None,
+                                      prices=market.get("prices", {}), price_date=market.get("price_date"))
+    bonds_used = [b for c in ("ipca", "pre") if weights.get(c)
+                  and (b := market.get("chosen", {}).get(c)
+                       or pick_bond(market.get("bonds", []), "IPCA+" if c == "ipca" else "Prefixado",
+                                    date(date.today().year + a.horizon_years, 12, 31)))]
+    extra_warnings = [f"{f['symbol']}: {n}" for f in fii_val for n in f["notes"]]
+    if unchecked := market.get("rules_unchecked"):
+        extra_warnings.append(f"{unchecked} regra{'s' if unchecked > 1 else ''} de imposto e custo usada"
+                              f"{'s' if unchecked > 1 else ''} na projeção ainda não "
+                              f"{'foram conferidas' if unchecked > 1 else 'foi conferida'} na fonte (valor inicial do "
+                              "projeto). Use “Conferir agora” em Regras, impostos e custos: se algum valor mudou, a "
+                              "projeção muda.")
+    if a.use_portfolio and a.initial > 0 and portfolio is None:
+        extra_warnings.append("Você pediu para descontar a carteira importada, mas não há carteira importada: o "
+                              "investimento inicial foi dividido pelos percentuais. Importe o extrato da B3 na tela "
+                              "Carteira e monte o plano de novo.")
     return {
         "allocation": [{"asset_class": c, "label": LABELS[c], "weight": w, "risk": RISK[c], "why": WHY[c]}
                        for c, w in sorted(weights.items(), key=lambda kv: -kv[1])],
@@ -800,7 +1019,12 @@ def _build(a: Answers, market: dict, positions: list[dict]) -> dict:
                     "monthly": round(a.monthly * share, 2)} if share else None,
         "today": today,
         "monthly": monthly,
-        "projection": project(a, weights, market),
+        "projection": project(a, weights, market, buys, pg),
+        "portfolio": portfolio,
+        "ai_applied": applied,
+        "fii_paper_share": fii_paper_share(a, market),
+        "fii_etf_share": fii_etf_share(a, market) if weights.get("fiis") else 0.0,
+        "rules_unchecked": market.get("rules_unchecked", 0),
         "monte_carlo": mc,
         "stress": stress(weights, share, market),
         "fit": fit,
@@ -809,11 +1033,26 @@ def _build(a: Answers, market: dict, positions: list[dict]) -> dict:
                        for y, (i, s) in enumerate(macro_path(market, a.horizon_years))],
         "rates": average,
         "history": market.get("history", {}),
-        "pgbl": pgbl(a),
-        "warnings": warnings(a, weights, market, today + monthly, mc),
+        "pgbl": pg or pgbl(a),
+        "warnings": warnings(a, weights, market, today + monthly, mc) + extra_warnings,
+        "bond_risk": [r for b in bonds_used if (r := valuation.bond_risk(b))],
+        "fii_valuation": fii_val,
+        "retirement_income": valuation.retirement_income(mc),
+        "ipca_ladder": _ladder(a, weights, market, today, monthly),
         "diversification": diversification(weights, share, positions),
         "where": where_to_invest(a, weights, market.get("institutions", [])),
     }
+
+
+def _ladder(a: Answers, weights: dict[str, float], market: dict, today: list[dict], monthly: list[dict]) -> dict | None:
+    """Escada de IPCA+ com o valor de IPCA+ da compra de hoje (ou, sem ela, do aporte mensal)."""
+    if not weights.get("ipca"):
+        return None
+    amount = sum(i["amount"] for i in today if i["asset_class"] == "ipca") \
+        or sum(i["amount"] for i in monthly if i["asset_class"] == "ipca")
+    if amount <= 0:
+        return None
+    return ladder.build(market.get("bonds", []), amount, date(date.today().year + a.horizon_years, 12, 31))
 
 
 def _compound(rates: list[float]) -> float:

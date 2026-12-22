@@ -6,10 +6,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, browserCandidates } = require("./platform");
 
-const API_PORT = Number(process.env.INVEST_API_PORT || 28418);
+let API_PORT = Number(process.env.INVEST_API_PORT || 28418); // trocada por uma livre se estiver ocupada
 const DB_PORT = Number(process.env.INVEST_DB_PORT || 25440);
 const PROJECT = process.env.INVEST_PROJECT || "investment-guide-app";
-const API = `http://127.0.0.1:${API_PORT}`;
+let API = `http://127.0.0.1:${API_PORT}`;
 const MODEL = "gemma3:4b";
 const SECRET_KEYS = ["BRAPI_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "MS_CLIENT_ID"];
 // IAs na nuvem que substituem o Ollama (nome usado pelo analyzer → chave)
@@ -142,8 +142,8 @@ async function prereqStatus() {
   const out = [];
   for (const [id, p] of Object.entries(PREREQS)) {
     const installed = await p.installed();
-    // o Ollama vira opcional quando há chave de uma IA na nuvem
-    const optional = id === "ollama" && Boolean(cloudProvider());
+    // a IA não impede a instalação: sem Ollama nem chave, o app abre com um aviso
+    const optional = id === "ollama";
     out.push({ id, label: p.label, installed, optional, ready: installed && (await p.ready()) });
   }
   ollamaMissing = !out.find((p) => p.id === "ollama").installed;
@@ -214,7 +214,8 @@ async function install(log) {
   } else if (cloudProvider()) {
     log(`Sem Ollama: a IA vai usar a chave salva (${cloudProvider()}). Dá para trocar na aba IA.`);
   } else {
-    throw new Error("Sem IA: abra o Ollama ou salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.");
+    log("Aviso: nenhuma IA configurada. O app abre, mas resumos, análise de notícias e o plano com IA não vão funcionar direito."
+      + " Instale o Ollama ou salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.");
   }
   fs.writeFileSync(installedFlag(), JSON.stringify({ version: app.getVersion(), at: new Date().toISOString() }));
   log("Instalação concluída.");
@@ -239,6 +240,13 @@ const portBusy = (port) => new Promise((resolve) => {
   socket.once("error", () => resolve(false));
 });
 
+/** Uma porta livre escolhida pelo sistema. */
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = net.createServer();
+  probe.once("error", reject);
+  probe.listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
+
 function stopServer() {
   // no Windows, analyzer.exe só lança o Python: é preciso encerrar a árvore toda
   if (server && WINDOWS) spawnSync("taskkill", ["/pid", String(server.pid), "/t", "/f"]);
@@ -248,8 +256,12 @@ function stopServer() {
 
 async function startServer() {
   stopServer();
-  if (await portBusy(API_PORT)) throw new Error(`A porta ${API_PORT} está ocupada por outro programa.`);
   ollamaMissing = !(await PREREQS.ollama.installed());
+  if (await portBusy(API_PORT)) {
+    // outro programa (ex.: a API de desenvolvimento) já usa a porta: sobe numa livre, sem aviso
+    API_PORT = await freePort();
+    API = `http://127.0.0.1:${API_PORT}`;
+  }
   fs.mkdirSync(data("logs"), { recursive: true });
   const logFile = fs.openSync(data("logs", "analyzer.log"), "a");
   const child = spawn(venvBin(), ["serve", "--port", String(API_PORT)], { env: childEnv(), cwd: runtime(), stdio: ["ignore", logFile, logFile] });
@@ -336,6 +348,7 @@ handle("state", async () => ({
   prereqs: await prereqStatus(),
   installed: isInstalled(),
   platform: process.platform,
+  hasCloudAi: Boolean(cloudProvider()),
   keys: Object.fromEntries(SECRET_KEYS.map((k) => [k, Boolean(readSecrets()[k])])),
 }));
 handle("fix", fixPrereq);

@@ -58,7 +58,11 @@ export function incomeFor(asset_class: string, name: string): Income {
         ? { pays: true, frequency: "Juros a cada 6 meses", tax: "IR descontado a cada pagamento" }
         : accumulates("Não paga: o rendimento fica no título até o vencimento", "IR só no resgate");
     case "fiis":
-      return { pays: true, frequency: "Todo mês", tax: "Isento, com condições" };
+      return /^XFIX11/.test(name)
+        ? accumulates("Não paga: o ETF reinveste os rendimentos dos FIIs", "IR de 20% só na venda")
+        : { pays: true, frequency: "Todo mês", tax: "Isento, com condições" };
+    case "pgbl":
+      return accumulates("Não paga: o rendimento fica no plano", "IR sobre o valor todo no resgate");
     case "acoes":
       return STOCK_ETFS.test(name)
         ? accumulates("Não paga: o ETF reinveste os dividendos", "IR só na venda")

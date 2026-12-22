@@ -37,7 +37,7 @@ def env(name: str, default: str | None = None) -> str | None:
 SECRETS_FILE = ROOT / "analyzer" / "data" / "secrets.json"  # fora do git, só o dono lê
 SECRET_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "BRAPI_TOKEN")
 PROVIDERS = ("ollama", "claude", "openai", "openrouter")
-TASKS = ("news", "digest")
+TASKS = ("news", "digest", "plan")
 
 
 def stored_secrets() -> dict[str, str]:
@@ -113,5 +113,8 @@ def llm_priority() -> dict[str, list[str]]:
     mode = llm_provider_name()
     default = {t: [mode] for t in TASKS} if mode != "auto" else {"news": ["ollama"], "digest": ["claude", "ollama"]}
     if not isinstance(saved, dict):
-        return default
+        saved = {}
+    # Plano de Ação sem fila própria segue a do resumo diário (era o comportamento antes de existir a escolha).
+    plan = [p for p in saved.get("digest") or [] if p in PROVIDERS] or default["digest"]
+    default = {**default, "plan": plan}
     return {t: [p for p in saved.get(t) or [] if p in PROVIDERS] or default[t] for t in TASKS}

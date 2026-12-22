@@ -10,9 +10,10 @@ from analyzer.collector.service import collect_all
 from analyzer.crypto import market as crypto
 from analyzer.mail import accounts as mail_accounts
 from analyzer.mail import service as mail
-from analyzer.market import b3, institutions, macro, tesouro
+from analyzer.market import b3, fixed_income, institutions, macro, tesouro
 from analyzer.media import browser_agent
 from analyzer.nlp import digest, pipeline
+from analyzer.planner import alerts as price_alerts
 from analyzer.planner import rules as plan_rules
 from analyzer.signals import service as signals
 
@@ -80,6 +81,14 @@ def job_fees(min_days: float = 7) -> None:
         run.add(institutions.update_fees())
 
 
+def job_fixed_income(min_hours: float = 24) -> None:
+    """Ofertas de CDB, LCI e LCA do Open Finance Brasil. Uma vez por dia."""
+    if _ran_recently("fixed_income", min_hours):
+        return
+    with db.track("fixed_income") as run:
+        run.add(fixed_income.update_offers())
+
+
 def job_plan_rules(force: bool = False) -> None:
     """Regras e impostos do Plano de Ação: confere as que passaram de 7 dias (no máximo uma tentativa a cada 12 h)."""
     if force:
@@ -116,6 +125,14 @@ def job_digest() -> None:
         mail.send_digest()
 
 
+def job_alerts() -> None:
+    """Alertas de preço-teto do Plano de Ação (depois do job de mercado, com preços e taxas novos)."""
+    if not db.fetch_one("SELECT 1 AS x FROM price_alerts WHERE active LIMIT 1"):
+        return
+    with db.track("alerts") as run:
+        run.add(len(price_alerts.check()))
+
+
 def job_email() -> None:
     if not mail_accounts.list_accounts():
         return
@@ -125,7 +142,7 @@ def job_email() -> None:
 
 def cycle() -> None:
     """Um ciclo completo. Falha de um job não impede os outros."""
-    for job in (job_market, job_crypto, job_signals, job_email, job_news, job_html_sources, job_fees, job_plan_rules,
+    for job in (job_market, job_alerts, job_crypto, job_signals, job_email, job_news, job_html_sources, job_fees, job_fixed_income, job_plan_rules,
                 job_institution_suggestions):
         try:
             job()
@@ -134,6 +151,6 @@ def cycle() -> None:
 
 
 JOBS = {"collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
-        "digest": job_digest, "fees": lambda: job_fees(0),
+        "digest": job_digest, "alerts": job_alerts, "fees": lambda: job_fees(0), "fixed_income": lambda: job_fixed_income(0),
         "plan_rules": lambda: job_plan_rules(force=True),
         "institution_suggestions": lambda: job_institution_suggestions(0, manual=True), "cycle": cycle}

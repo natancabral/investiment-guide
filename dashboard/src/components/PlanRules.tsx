@@ -21,12 +21,15 @@ export default function PlanRules() {
   if (!q.data) return null;
   const { rules, changes, stale_days } = q.data;
   const label = Object.fromEntries(rules.map((r) => [r.key, r]));
-  const oldest = rules.filter((r) => r.auto).map((r) => r.checked_at).sort()[0];
+  const auto = rules.filter((r) => r.auto);
+  const unchecked = auto.filter((r) => r.checked_by === "inicial").length;
+  const oldest = auto.filter((r) => r.checked_by !== "inicial").map((r) => r.checked_at).sort()[0];
   return (
     <>
       <h3>Regras, impostos e custos usados</h3>
-      <p className="muted">Ficam numa tabela e são conferidos sozinhos quando passam de {stale_days} dias: com Claude, na web (fontes oficiais primeiro); sem Claude, a IA lê as notícias e RSS coletados e a página de origem. Um valor só muda se o trecho da fonte trouxer o número novo. Conferência mais antiga: {oldest ? day(oldest) : "—"}.</p>
-      <div style={{ marginBottom: 8 }}>
+      <p className="muted">Ficam numa tabela e são conferidos sozinhos quando passam de {stale_days} dias: com Claude, na web (fontes oficiais primeiro); sem Claude, a IA lê as notícias e RSS coletados e a página de origem. Um valor só muda se o trecho da fonte trouxer o número novo. {unchecked === auto.length ? " Nenhuma regra foi conferida ainda: todas estão com o valor inicial do projeto."
+        : <> Conferência mais antiga: {oldest ? day(oldest) : "—"}.{unchecked > 0 && ` ${unchecked} regra${unchecked > 1 ? "s ainda estão" : " ainda está"} com o valor inicial, sem conferência.`}</>}</p>
+      <div style={{ marginBottom: 8 }} data-export="skip">
         <button disabled={refresh.isPending} onClick={() => refresh.mutate()}>{refresh.isPending ? "Conferindo… (pode levar alguns minutos)" : "Conferir agora"}</button>
         {refresh.data && <span className="muted"> {refresh.data.changed === 0 ? "Nenhum valor mudou." : `${refresh.data.changed} valor(es) mudaram.`}</span>}
         {refresh.isError && <span className="err"> {refresh.error.message}</span>}
@@ -34,7 +37,7 @@ export default function PlanRules() {
       <table><thead><tr><th>Regra</th><th>Valor</th><th>Tipo</th><th>Conferida em</th><th>Fonte</th></tr></thead>
         <tbody>{rules.map((r) => (
           <tr key={r.key}><td>{r.label}</td><td className="num"><b>{fmt(r, r.value)}</b></td><td className="muted small">{CATEGORY[r.category] ?? r.category}</td>
-            <td className="muted small">{!r.auto ? "não é buscada" : r.checked_by === "inicial" ? `${day(r.checked_at)} · valor inicial` : `${day(r.checked_at)} · ${BY[r.checked_by] ?? r.checked_by}${r.evidence ? "" : " (sem fonte nova: mantido)"}`}</td>
+            <td className="muted small">{!r.auto ? "não é buscada" : r.checked_by === "inicial" ? "ainda não conferida (valor inicial)" : `${day(r.checked_at)} · ${BY[r.checked_by] ?? r.checked_by}${r.evidence ? "" : " (sem fonte nova: mantido)"}`}</td>
             <td className="muted small" title={r.evidence ?? ""}>{r.source_url ? <a href={r.source_url} target="_blank" rel="noreferrer">abrir</a> : "—"}</td></tr>
         ))}</tbody></table>
       {changes.length > 0 && <>

@@ -18,6 +18,7 @@ from analyzer import db
 
 EXTERIOR_ETFS = {"IVVB11", "MUND11", "WRLD11", "VWRA11", "SPXI11", "NASD11", "ACWI11", "EURP11", "XINA11"}
 RENDA_FIXA_ETFS = {"LFTB11", "IMAB11", "IB5M11", "B5P211", "FIXA11", "IRFM11"}
+FII_ETFS = {"XFIX11"}
 
 
 def _norm(s: str) -> str:
@@ -43,6 +44,8 @@ def classify(sheet: str, product: str, symbol: str | None) -> str:
             return "exterior"
         if sym in RENDA_FIXA_ETFS:
             return "renda_fixa_longa"
+        if sym in FII_ETFS:
+            return "fiis"
         return "acoes_brasil"
     if "bdr" in s:
         return "exterior"

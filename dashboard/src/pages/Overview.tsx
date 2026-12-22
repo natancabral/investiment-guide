@@ -13,6 +13,23 @@ const MARKET_NAMES: Record<string, string> = { IBOV: "Ibovespa", USDBRL: "Dólar
 const INDEXES = ["IBOV", "SP500", "USDBRL", "BTCUSDT"];
 const BEGINNER_KEY = "alerta-iniciantes-fechado";
 
+function PriceAlerts() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["alert-events"], queryFn: () => api<{ id: number; message: string; fired_at: string }[]>("/alerts/events?unseen=true"), refetchInterval: 120_000 });
+  const seen = useMutation({ mutationFn: (id?: number) => post(id ? `/alerts/events/${id}/seen` : "/alerts/events/seen"), onSuccess: () => qc.invalidateQueries({ queryKey: ["alert-events"] }) });
+  if (!data?.length) return null;
+  return (
+    <div className="alert" role="status">
+      <span className="alert-icon" aria-hidden="true">🔔</span>
+      <div><b>Alertas de preço ({data.length})</b>
+        <ul>{data.slice(0, 5).map((e) => <li key={e.id}>{e.message} <span className="muted small">{new Date(e.fired_at).toLocaleString("pt-BR")}</span> <button type="button" className="link" onClick={() => seen.mutate(e.id)}>ok, vi</button></li>)}</ul>
+        Critérios que você definiu; não é recomendação de compra.</div>
+      <Link className="btn" to="/compras">Ver compras e alertas</Link>
+      <button type="button" className="x" onClick={() => seen.mutate(undefined)} aria-label="Marcar todos os alertas como vistos">×</button>
+    </div>
+  );
+}
+
 function BeginnerAlert() {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(BEGINNER_KEY) === "1"; } catch { return false; } });
   if (hidden) return null;
@@ -62,6 +79,7 @@ export default function Overview() {
         </div>
         <button onClick={() => run.mutate()} disabled={run.isPending || busy}>{run.isPending ? "Iniciando…" : busy ? <><span className="spin" aria-hidden="true" /> Atualizando…</> : "Atualizar agora"}</button>
       </div>
+      <PriceAlerts />
       <BeginnerAlert />
       <div className="chips">
         {data.markets.map((x: any) => (

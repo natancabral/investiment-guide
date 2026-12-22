@@ -6,7 +6,7 @@ export interface RunningJob { service: string; job: string; started_at: string }
 
 const JOB_NAMES: Record<string, string> = {
   collect: "notícias", html_sources: "fontes da web", news_enrich: "análise das notícias", market: "cotações",
-  crypto: "cripto", signals: "sinais", digest: "resumo diário", email: "e-mail", fees: "taxas",
+  crypto: "cripto", signals: "sinais", digest: "resumo diário", email: "e-mail", fees: "taxas", fixed_income: "ofertas de renda fixa",
   institution_suggestions: "instituições novas",
 };
 export const jobName = (job: string) => JOB_NAMES[job] ?? job;

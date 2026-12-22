@@ -18,7 +18,15 @@ export type Block =
 
 const BLOCK_TAGS = new Set(["P", "UL", "OL", "TABLE", "DIV", "H1", "H2", "H3", "H4", "FORM", "SECTION", "LABEL", "DETAILS"]);
 const clean = (s: string) => s.replace(/\u00a0|\u202f/g, " ").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{2,}/g, "\n").trim();
-const text = (el: Element) => clean((el as HTMLElement).innerText ?? el.textContent ?? "");
+const text = (el: Element) => {
+  // botões e trechos marcados para ficar de fora não entram no texto (ex.: "Conferir agora")
+  if (el.querySelector("button, [data-export=skip]")) {
+    const copy = el.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("button, [data-export=skip]").forEach((n) => n.remove());
+    return clean(copy.textContent ?? "");
+  }
+  return clean((el as HTMLElement).innerText ?? el.textContent ?? "");
+};
 const skip = (el: Element) => el.tagName === "BUTTON" || el.tagName === "SCRIPT" || el.tagName === "STYLE" || (el as HTMLElement).dataset?.export === "skip";
 
 function fieldValue(label: Element): string {

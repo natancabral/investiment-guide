@@ -16,7 +16,7 @@ from analyzer.mail import accounts, providers
 log = logging.getLogger(__name__)
 ATTACHMENTS = ROOT / "analyzer" / "data" / "email_attachments"
 DOC_TYPES = (".pdf", ".xlsx", ".xls", ".csv")
-DEFAULTS = {"statement_senders": ["b3.com.br"], "newsletter_senders": [], "send_digest": False}
+DEFAULTS = {"statement_senders": ["b3.com.br"], "newsletter_senders": [], "send_digest": False, "send_alerts": True}
 
 
 def preferences() -> dict:

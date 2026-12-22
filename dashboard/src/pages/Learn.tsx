@@ -4,6 +4,42 @@ import { INCOME_TABLE } from "../income";
 
 type Chapter = { title: string; body: ReactNode };
 
+const IR_BRACKETS = [
+  { label: "até 180 dias", rate: 0.225 },
+  { label: "181 a 360 dias", rate: 0.2 },
+  { label: "361 a 720 dias", rate: 0.175 },
+  { label: "acima de 720 dias", rate: 0.15 },
+];
+
+/** IR na fonte de LCI/LCA emitidas a partir de 2027 (Lei 15.588/2026, art. 36). */
+const LCI_LCA_RATE_2027 = 0.05;
+
+/** Converte a taxa de uma LCI/LCA (% do CDI) no CDB equivalente para a faixa de IR escolhida. */
+function GrossUpCalc() {
+  const [exempt, setExempt] = useState(87);
+  const [bracket, setBracket] = useState(3);
+  const [from2027, setFrom2027] = useState(false);
+  const rate = IR_BRACKETS[bracket].rate;
+  const net = from2027 ? exempt * (1 - LCI_LCA_RATE_2027) : exempt;
+  const equivalent = net / (1 - rate);
+  return (
+    <div className="card">
+      <b>Calculadora: LCI/LCA → CDB equivalente</b>
+      <div className="row">
+        <label className="f">LCI/LCA (% do CDI)<input type="number" min={0} step={0.25} value={exempt} onChange={(e) => setExempt(+e.target.value)} /></label>
+        <label className="f">Prazo até o resgate<select value={bracket} onChange={(e) => setBracket(+e.target.value)}>
+          {IR_BRACKETS.map((b, i) => <option key={b.label} value={i}>{b.label} (IR {String(b.rate * 100).replace(".", ",")}%)</option>)}
+        </select></label>
+        <label className="f">Emissão da LCI/LCA<select value={from2027 ? "2027" : "2026"} onChange={(e) => setFrom2027(e.target.value === "2027")}>
+          <option value="2026">até 31/12/2026 (isenta)</option>
+          <option value="2027">a partir de 2027 (IR de 5%)</option>
+        </select></label>
+      </div>
+      <p>Um CDB precisaria pagar <b>{equivalent.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% do CDI</b> para render o mesmo que essa LCI/LCA.</p>
+    </div>
+  );
+}
+
 const CHAPTERS: Chapter[] = [
   {
     title: "Antes de investir um real",
@@ -91,6 +127,63 @@ const CHAPTERS: Chapter[] = [
       </ul>
       <h3>ETFs: uma cesta em uma compra</h3>
       <p>Um ETF é um fundo negociado em bolsa que segue um índice. Com uma cota você tem dezenas ou centenas de empresas, no Brasil ou fora, pagando uma taxa anual. Para quem está começando e não quer estudar empresa por empresa, é uma forma simples de diversificar. Ele também cai quando o mercado cai.</p>
+    </>),
+  },
+  {
+    title: "Lendo uma oferta de renda fixa",
+    body: (<>
+      <p>Nos apps de banco e corretora, cada título aparece como uma linha curta: <i>"CDB · 102,25% do CDI · 27/12/2029 · mínimo R$ 500"</i>. Este capítulo ensina a ler cada pedaço dessa linha e a comparar ofertas diferentes na mesma régua.</p>
+      <h3>1. Como o título rende: pós, pré ou inflação</h3>
+      <ul>
+        <li><b>Pós-fixado</b> ("% do CDI" ou "CDI + x%"): você só sabe quanto ganhou no fim, porque o rendimento acompanha o CDI, que anda quase colado na Selic. 100% do CDI rende o CDI inteiro; 103% rende um pouco mais. "CDI + 0,55%" soma 0,55 ponto ao ano por cima do CDI. Se os juros sobem, você ganha mais; se caem, ganha menos.</li>
+        <li><b>Prefixado</b> ("13,6% a.a."): a taxa fica travada no dia da compra. Você sabe hoje quanto terá no vencimento. Ganha do pós-fixado se o CDI médio do período ficar <b>abaixo</b> da taxa travada e perde se ficar acima.</li>
+        <li><b>Híbrido ou inflação</b> ("IPCA + 7,95%"): paga a inflação do período mais uma taxa fixa. Protege o poder de compra: o ganho real (acima da inflação) já fica garantido na compra.</li>
+      </ul>
+      <p>"Pós-fixado" às vezes aparece só como "fixado" ou "flutuante" nas conversas, mas o termo correto é pós-fixado.</p>
+      <h3>2. Imposto: tributado ou isento de IR</h3>
+      <p><b>CDB, LF, Tesouro e debêntures comuns</b> pagam IR sobre o rendimento, descontado no resgate. A alíquota cai com o tempo que o dinheiro fica aplicado:</p>
+      <table><thead><tr><th>Tempo aplicado</th><th>IR sobre o rendimento</th></tr></thead>
+        <tbody><tr><td>até 180 dias</td><td>22,5%</td></tr><tr><td>181 a 360 dias</td><td>20%</td></tr><tr><td>361 a 720 dias</td><td>17,5%</td></tr><tr><td>acima de 720 dias</td><td>15%</td></tr></tbody></table>
+      <p><b>LCI e LCA</b> (letras de crédito imobiliário e do agronegócio), CRI e CRA emitidos e integralizados <b>até 31/12/2026</b> são <b>isentos de IR</b> para pessoa física até o vencimento, inclusive se comprados depois de outra pessoa: o que aparece na tela é o que você leva. Por isso elas oferecem taxas "menores", como 87% do CDI, e mesmo assim podem render mais que um CDB de 100%.</p>
+      <p><b>A partir de 2027 isso muda</b> (Lei 15.588/2026): LCI, LCA, CRI, CRA e LIG emitidos desde 01/01/2027 pagam <b>5% de IR</b> sobre o rendimento, retidos na fonte, em qualquer prazo. Ainda é bem menos que os 15% a 22,5% do CDB, então a vantagem diminui, mas não some. Debêntures incentivadas, LCD e poupança continuam isentas.</p>
+      <p>Atenção à "renovação" no vencimento: se o banco aplicar seu dinheiro numa LCI/LCA nova em 2027, ela já é uma emissão nova e paga os 5%.</p>
+      <h3>3. Comparando isento com tributado</h3>
+      <p>Para pôr os dois na mesma régua, transforme a taxa isenta no CDB equivalente:</p>
+      <p><b>taxa equivalente em CDB = taxa líquida ÷ (1 − alíquota de IR do CDB no prazo)</b></p>
+      <p>A taxa líquida é a própria taxa, se a LCI/LCA for isenta (emitida até 2026), ou a taxa × 0,95, se for emitida a partir de 2027.</p>
+      <ul>
+        <li>LCA de 89% do CDI por mais de 2 anos (IR do CDB seria 15%): 89 ÷ 0,85 ≈ <b>104,7% do CDI</b>.</li>
+        <li>LCA de 86% do CDI por 9 meses (IR do CDB seria 20%): 86 ÷ 0,80 ≈ <b>107,5% do CDI</b>.</li>
+        <li>O caminho inverso também vale: um CDB de 105,5% do CDI por mais de 2 anos deixa líquido 105,5 × 0,85 ≈ <b>89,7% do CDI</b>, mais que uma LCA de 87%.</li>
+        <li>A mesma LCA de 89% por mais de 2 anos, emitida em 2027: 89 × 0,95 ÷ 0,85 ≈ <b>99,5% do CDI</b>. Os 5% derrubam cerca de 5 pontos do equivalente.</li>
+      </ul>
+      <p className="muted">Os apps costumam mostrar o "equivalente em CDB" já calculado, às vezes com outro método (curva de juros projetada, prazo contado de outro jeito), então os números podem diferir um pouco desta conta simples.</p>
+      <GrossUpCalc />
+      <h3>4. Prefixado contra pós-fixado: a taxa de empate</h3>
+      <p>Divida a taxa prefixada pelo percentual do CDI da alternativa. Um prefixado de 14,4% a.a. contra um CDB de 105,5% do CDI empata quando o CDI médio do período for 14,4 ÷ 1,055 ≈ <b>13,65% ao ano</b>. Se você acha que o CDI vai ficar em média abaixo disso até o vencimento, o prefixado ganha; acima, perde. Ninguém sabe ao certo, e é por isso que prefixado é uma aposta sobre os juros.</p>
+      <h3>5. Liquidez, carência e vencimento</h3>
+      <ul>
+        <li><b>Liquidez diária:</b> pode resgatar em qualquer dia útil, recebendo o que rendeu até ali. É o tipo de título que serve para reserva de emergência.</li>
+        <li><b>"Após 30 / 60 / 120 dias"</b> (carência): a liquidez diária só começa depois desse prazo. Antes disso o dinheiro fica preso.</li>
+        <li><b>Sem liquidez diária:</b> o dinheiro só volta no vencimento. Em troca, a taxa costuma ser maior. Se precisar antes, talvez não consiga vender, ou venda com desconto.</li>
+        <li><b>LCI e LCA</b> têm prazo mínimo obrigatório de alguns meses antes de qualquer resgate.</li>
+        <li>Prefixados e IPCA+ vendidos antes do vencimento passam pela <b>marcação a mercado</b>: se os juros subiram desde a compra, o preço de venda cai e você pode resgatar menos do que aplicou.</li>
+      </ul>
+      <h3>6. Quem garante: FGC</h3>
+      <ul>
+        <li><b>CDB, LCI e LCA</b> têm cobertura do FGC: até R$ 250 mil por CPF e por instituição emissora, com teto de R$ 1 milhão a cada 4 anos. O que conta é o banco <b>que emitiu</b> o título, não a corretora onde você comprou.</li>
+        <li><b>LF (Letra Financeira), CRI, CRA e debêntures não têm FGC.</b> Se o emissor quebrar, você entra na fila de credores. Por isso a LF paga mais e exige mínimo alto (em geral R$ 50 mil) e prazo de anos.</li>
+        <li>Banco menor costuma pagar taxa maior porque precisa atrair dinheiro e tem mais risco. Dentro do limite do FGC isso é aceitável para muita gente; acima dele, o risco é seu.</li>
+      </ul>
+      <h3>Checklist antes de escolher</h3>
+      <ol>
+        <li>Quando vou precisar desse dinheiro? Escolha um vencimento que não passe dessa data, ou use liquidez diária.</li>
+        <li>Coloque tudo na mesma régua: converta isentos para equivalente em CDB (ou o contrário) com a alíquota do <b>seu</b> prazo.</li>
+        <li>Prefixado ou IPCA+? Calcule a taxa de empate e pense se aceita esse risco.</li>
+        <li>Somando o que já tem no mesmo emissor, continua dentro do limite do FGC?</li>
+        <li>Não existe "o melhor título". Existe o que encaixa no seu prazo, na sua necessidade de liquidez e no risco que você aceita.</li>
+      </ol>
+      <p className="muted">Regras para pessoa física, conferidas em 21/12/2026. Mudam com frequência: confirme antes de investir. Veja também <Link to="/impostos">Impostos</Link>.</p>
     </>),
   },
   {
