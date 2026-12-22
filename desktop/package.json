@@ -62,7 +62,8 @@
         "dir",
         "dmg"
       ],
-      "identity": null
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "win": {
       "icon": "build/icon.png",
