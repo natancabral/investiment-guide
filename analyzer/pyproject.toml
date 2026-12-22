@@ -1,6 +1,6 @@
 [project]
 name = "analyzer"
-version = "0.7.0"
+version = "0.7.1"
 description = "Investiment Guide: mercado B3, cripto, notícias com IA, sinais e projeções"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -23,6 +23,7 @@ dependencies = [
     "feedparser>=6.0",
     "beautifulsoup4>=4.12",
     "keyring>=25",
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]

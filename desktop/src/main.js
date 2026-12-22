@@ -4,7 +4,9 @@ const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
-const { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, browserCandidates } = require("./platform");
+// No Linux a janela só mostra ícone se receber um (macOS e Windows usam o do executável)
+const WINDOW_ICON = process.platform === "linux" ? { icon: path.join(__dirname, "icon.png") } : {};
+const { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, stopCommand, browserCandidates } = require("./platform");
 
 let API_PORT = Number(process.env.INVEST_API_PORT || 28418); // trocada por uma livre se estiver ocupada
 const DB_PORT = Number(process.env.INVEST_DB_PORT || 25440);
@@ -21,6 +23,8 @@ process.env.PATH = [process.env.PATH, ...extraPaths()].join(path.delimiter);
 let win = null;
 let setupWin = null;
 let server = null;
+let databaseStarted = false; // só para o Postgres na saída se o app o subiu nesta sessão
+const startedByApp = new Map(); // requisitos que o app abriu (id → processo, ou true se abriu pelo sistema)
 
 const data = (...p) => path.join(app.getPath("userData"), ...p);
 const runtime = (...p) => data("runtime", ...p);
@@ -153,11 +157,14 @@ async function prereqStatus() {
 async function startPrereq(id) {
   const { cmd, args, detached } = startCommand(id);
   try {
+    startedByApp.set(id, true);
     if (!detached) return void (await run(cmd, args));
     await new Promise((resolve, reject) => {
-      const child = spawn(cmd, args, { env: childEnv(), detached: true, stdio: "ignore" });
+      // Ollama aberto pelo app: um modelo carregado e uma resposta por vez (cada uma reserva memória de contexto)
+      const env = id === "ollama" ? { OLLAMA_MAX_LOADED_MODELS: "1", OLLAMA_NUM_PARALLEL: "1", ...childEnv() } : childEnv();
+      const child = spawn(cmd, args, { env, detached: true, stdio: "ignore" });
       child.on("error", reject);
-      child.on("spawn", () => { child.unref(); resolve(); });
+      child.on("spawn", () => { child.unref(); startedByApp.set(id, child); resolve(); });
     });
   } catch {
     throw new Error(notResponding(id));
@@ -197,6 +204,7 @@ async function startDatabase(log) {
   }
   // as migrações rodam no próprio analyzer, na primeira conexão com o banco
   await compose(["up", "-d", "--wait", "postgres"], log);
+  databaseStarted = true;
 }
 
 async function install(log) {
@@ -247,15 +255,32 @@ const freePort = () => new Promise((resolve, reject) => {
   probe.listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
 });
 
+/** Encerra o processo e os que ele abriu (Chromium do browser-use, yt-dlp…). No Windows, analyzer.exe só lança o
+ * Python: taskkill /t leva a árvore toda. No macOS e no Linux o servidor roda num grupo de processos próprio. */
+function killTree(child, signal = "SIGTERM") {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (WINDOWS) return void spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"]);
+  try { process.kill(-child.pid, signal); } catch { try { child.kill(signal); } catch { /* já saiu */ } }
+}
+
+/** Pede para encerrar e, se em `graceMs` não sair, força. */
+function stopProcess(child, graceMs = 5000) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { killTree(child, "SIGKILL"); resolve(); }, graceMs);
+    child.once("exit", () => { clearTimeout(timer); resolve(); });
+    killTree(child);
+  });
+}
+
 function stopServer() {
-  // no Windows, analyzer.exe só lança o Python: é preciso encerrar a árvore toda
-  if (server && WINDOWS) spawnSync("taskkill", ["/pid", String(server.pid), "/t", "/f"]);
-  else if (server) server.kill("SIGTERM");
+  const child = server;
   server = null;
+  return stopProcess(child);
 }
 
 async function startServer() {
-  stopServer();
+  await stopServer();
   ollamaMissing = !(await PREREQS.ollama.installed());
   if (await portBusy(API_PORT)) {
     // outro programa (ex.: a API de desenvolvimento) já usa a porta: sobe numa livre, sem aviso
@@ -264,7 +289,8 @@ async function startServer() {
   }
   fs.mkdirSync(data("logs"), { recursive: true });
   const logFile = fs.openSync(data("logs", "analyzer.log"), "a");
-  const child = spawn(venvBin(), ["serve", "--port", String(API_PORT)], { env: childEnv(), cwd: runtime(), stdio: ["ignore", logFile, logFile] });
+  const child = spawn(venvBin(), ["serve", "--port", String(API_PORT)],
+    { env: childEnv(), cwd: runtime(), stdio: ["ignore", logFile, logFile], detached: !WINDOWS });
   fs.closeSync(logFile);
   server = child;
   let exited = false;
@@ -287,7 +313,7 @@ function lockNavigation(window, allowed) {
 
 function showSetup() {
   if (setupWin) return setupWin.focus();
-  setupWin = new BrowserWindow({ width: 760, height: 860, title: "Configuração",
+  setupWin = new BrowserWindow({ width: 760, height: 860, title: "Configuração", ...WINDOW_ICON,
     webPreferences: { preload: path.join(__dirname, "preload.js") } });
   lockNavigation(setupWin, "file://");
   setupWin.loadFile(path.join(__dirname, "setup.html"));
@@ -300,7 +326,7 @@ async function openDashboard() {
   if (await PREREQS.ollama.installed()) PREREQS.ollama.ready().then((ok) => ok || startPrereq("ollama")).catch(() => {});
   await startServer();
   if (!win) {
-    win = new BrowserWindow({ width: 1280, height: 860, title: "Investiment Guide" });
+    win = new BrowserWindow({ width: 1280, height: 860, title: "Investiment Guide", ...WINDOW_ICON });
     lockNavigation(win, API);
     win.on("closed", () => { win = null; });
   }
@@ -309,9 +335,29 @@ async function openDashboard() {
   setupWin?.close();
 }
 
+/** Ao sair: para o analyzer (API, agendador e o que ele abriu), o Postgres do app e o Ollama, se foi o app que o abriu.
+ * O Docker fica aberto: outros programas podem usá-lo. */
+async function shutdown() {
+  for (const w of BrowserWindow.getAllWindows()) w.destroy();
+  const limit = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, ms))]).catch(() => {});
+  await Promise.all([
+    limit(stopServer(), 8000),
+    limit(stopOllama(), 8000),
+    databaseStarted && limit(compose(["stop", "-t", "10", "postgres"]), 20000),
+  ]);
+}
+
+async function stopOllama() {
+  const started = startedByApp.get("ollama");
+  if (!started) return;
+  if (started !== true && !WINDOWS) return stopProcess(started);  // `ollama serve` aberto pelo app no Linux
+  const cmd = stopCommand("ollama");
+  if (cmd) await run(cmd.cmd, cmd.args).catch(() => {});
+}
+
 async function boot() {
   if (!isInstalled()) return showSetup();
-  const splash = new BrowserWindow({ width: 420, height: 200, frame: false, resizable: false });
+  const splash = new BrowserWindow({ width: 420, height: 200, frame: false, resizable: false, ...WINDOW_ICON });
   splash.loadFile(path.join(__dirname, "splash.html"));
   try {
     await openDashboard();
@@ -387,14 +433,20 @@ else {
     app.on("activate", () => {
       if (win || setupWin) return;
       if (server) {
-        win = new BrowserWindow({ width: 1280, height: 860, title: "Investiment Guide" });
+        win = new BrowserWindow({ width: 1280, height: 860, title: "Investiment Guide", ...WINDOW_ICON });
         lockNavigation(win, API);
         win.on("closed", () => { win = null; });
         win.loadURL(API);
       } else boot();
     });
   });
-  // no Mac o app segue no Dock coletando dados até o Cmd+Q; nos outros, fechar a janela encerra
-  app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.on("will-quit", stopServer);
+  // fechar a última janela encerra o app, inclusive no Mac (antes ele seguia no Dock coletando dados)
+  app.on("window-all-closed", () => app.quit());
+  let quitting = false;
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    shutdown().finally(() => app.exit(0));
+  });
 }

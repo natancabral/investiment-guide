@@ -1,7 +1,8 @@
 {
   "name": "investiment-guide-desktop",
   "productName": "Investiment Guide",
-  "version": "0.7.0",
+  "desktopName": "investiment-guide.desktop",
+  "version": "0.7.1",
   "private": true,
   "main": "src/main.js",
   "scripts": {
@@ -77,10 +78,11 @@
       "artifactName": "${name}-${version}-win-${arch}.${ext}"
     },
     "linux": {
-      "icon": "build/icon.png",
+      "icon": "build/icons",
       "category": "Office",
       "executableName": "investiment-guide",
-      "artifactName": "${name}-${version}-linux-${arch}.${ext}"
+      "artifactName": "${name}-${version}-linux-${arch}.${ext}",
+      "syncDesktopName": true
     }
   },
   "description": "Acompanhamento local de investimentos (análise educacional)",

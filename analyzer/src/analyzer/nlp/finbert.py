@@ -6,26 +6,37 @@ Opcional: se transformers/torch não estiverem instalados, devolve None.
 from __future__ import annotations
 
 import logging
-from functools import lru_cache
 
+from analyzer import resources
 from analyzer.config import app_config
 
 log = logging.getLogger(__name__)
 LABELS = {"POSITIVE": "positivo", "NEGATIVE": "negativo", "NEUTRAL": "neutro"}
 
 
-@lru_cache
+_pipe = None
+_failed = False  # falha de verdade (sem modelo, sem rede): não tenta de novo neste processo
+
+
 def _pipeline():
+    global _pipe, _failed
+    if _pipe is not None or _failed:
+        return _pipe
     try:
         from transformers import pipeline
     except ImportError:
+        _failed = True
+        return None
+    if not resources.room_for(resources.FINBERT_MB):  # pouca memória agora: pula e tenta na próxima manchete
+        log.warning("FinBERT não carregado: pouca memória livre")
         return None
     model = app_config()["llm"].get("finbert_model", "lucas-leme/FinBERT-PT-BR")
     try:
-        return pipeline("text-classification", model=model, truncation=True, max_length=256)
+        _pipe = pipeline("text-classification", model=model, truncation=True, max_length=256)
     except Exception as exc:
         log.warning("FinBERT indisponível: %s", exc)
-        return None
+        _failed = True
+    return _pipe
 
 
 def classify(text: str) -> tuple[str, float] | None:

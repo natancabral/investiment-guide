@@ -84,6 +84,15 @@ function startCommand(id, platform = process.platform, env = process.env) {
   return { cmd: "systemctl", args: ["--user", "start", "docker-desktop"] };
 }
 
+/** Como fechar o Ollama que o app abriu (no Linux o app guarda o processo do `ollama serve` e o encerra direto). */
+function stopCommand(id, platform = process.platform) {
+  if (id !== "ollama") return null;
+  if (platform === "darwin") return { cmd: "osascript", args: ["-e", 'quit app "Ollama"'] };
+  // "ollama app.exe" é o ícone da bandeja; o ollama.exe é o servidor que ele abre
+  if (platform === "win32") return { cmd: "taskkill", args: ["/f", "/t", "/im", "ollama app.exe", "/im", "ollama.exe"] };
+  return null;
+}
+
 /** Navegadores que o browser-use acha sozinho. Sem nenhum, a instalação baixa um Chromium próprio. */
 function browserCandidates(platform = process.platform, env = process.env, home = os.homedir()) {
   if (platform === "darwin")
@@ -99,4 +108,4 @@ function browserCandidates(platform = process.platform, env = process.env, home 
     "/snap/bin/chromium", "/usr/bin/brave-browser"];
 }
 
-module.exports = { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, browserCandidates };
+module.exports = { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, stopCommand, browserCandidates };

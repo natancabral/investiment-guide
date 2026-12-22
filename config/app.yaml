@@ -17,6 +17,13 @@ llm:
     digest_model: claude-sonnet-5-5  # resumo diário e vídeos longos
   finbert_model: lucas-leme/FinBERT-PT-BR
 
+# Memória dos modelos locais (Ollama, Whisper, FinBERT): antes de carregar um modelo o app confere a RAM livre.
+# Sem espaço, a IA passa para a próxima da fila (Claude, OpenAI...) e o Whisper usa um modelo menor.
+resources:
+  reserve_mb: 1024                   # RAM que sempre fica livre para o sistema
+  ollama_num_ctx: 4096               # contexto do Ollama (tokens); maior = mais memória
+  ollama_keep_alive: 5m              # quanto tempo o modelo fica carregado depois de responder (0 = descarrega já)
+
 video:
   whisper_model: small               # tiny | base | small | medium
   max_minutes: 90

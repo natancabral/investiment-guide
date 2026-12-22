@@ -12,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from analyzer import resources
 from analyzer.config import app_config
 
 log = logging.getLogger(__name__)
@@ -61,10 +62,13 @@ def whisper(url: str) -> tuple[list[Segment], str] | None:
         files = list(Path(tmp).glob("audio.*"))
         if not files:
             return None
-        model = WhisperModel(cfg["whisper_model"], device="cpu", compute_type="int8")
-        segments, info = model.transcribe(str(files[0]), language="pt", vad_filter=True)
-        segs = [{"start": round(s.start, 2), "dur": round(s.end - s.start, 2), "text": s.text.strip()}
-                for s in segments]
+        with resources.heavy("a transcrição local (Whisper)"):
+            name = resources.pick_whisper(cfg["whisper_model"])  # menor se faltar memória
+            model = WhisperModel(name, device="cpu", compute_type="int8")
+            segments, info = model.transcribe(str(files[0]), language="pt", vad_filter=True)
+            segs = [{"start": round(s.start, 2), "dur": round(s.end - s.start, 2), "text": s.text.strip()}
+                    for s in segments]
+            del model
         return segs, info.language
 
 

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, browserCandidates } = require("../src/platform");
+const { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, stopCommand, browserCandidates } = require("../src/platform");
 
 test("cada sistema tem seus caminhos", () => {
   assert.ok(extraPaths("darwin", {}, "/Users/a").includes("/opt/homebrew/bin"));
@@ -40,4 +40,11 @@ test("navegadores conhecidos por sistema", () => {
   assert.ok(browserCandidates("darwin", {}, "/Users/a").includes("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
   assert.ok(browserCandidates("win32", { ProgramFiles: "C:\\Program Files" }).some((p) => p.endsWith("msedge.exe")));
   assert.ok(browserCandidates("linux").includes("/usr/bin/chromium"));
+});
+
+test("fechar o Ollama que o app abriu", () => {
+  assert.equal(stopCommand("ollama", "darwin").cmd, "osascript");
+  assert.deepEqual(stopCommand("ollama", "win32").args.filter((a) => a.endsWith(".exe")), ["ollama app.exe", "ollama.exe"]);
+  assert.equal(stopCommand("ollama", "linux"), null);  // no Linux o app encerra o próprio `ollama serve`
+  assert.equal(stopCommand("docker", "darwin"), null); // o Docker fica aberto
 });

@@ -12,6 +12,7 @@ from typing import Protocol
 
 import httpx
 
+from analyzer import resources
 from analyzer.config import app_config, env, llm_model, llm_priority, secret, setting
 from analyzer.llm.schemas import SYSTEM_NEWS, NewsAnalysis, news_prompt, tickers_in_text
 
@@ -42,11 +43,28 @@ class OllamaProvider:
         self.model = model or llm_model("ollama")
         self.client = ollama.Client(host=env("OLLAMA_BASE_URL") or cfg["base_url"])
 
+    def _need_mb(self) -> float:
+        """Memória que o modelo vai ocupar ao carregar; zero se já estiver carregado no Ollama."""
+        try:
+            if any(m.model == self.model for m in self.client.ps().models):
+                return 0
+            size = next((m.size for m in self.client.list().models if m.model == self.model), None)
+        except Exception:
+            return 0  # Ollama fora do ar: o erro de conexão aparece na chamada
+        return (size or 0) / resources.MB * resources.OLLAMA_OVERHEAD
+
+    def _chat(self, **kwargs):
+        """Chamada ao Ollama com contexto limitado, um modelo local por vez e conferindo a RAM antes de carregar."""
+        with resources.heavy(f"o modelo {self.model} do Ollama", self._need_mb()):
+            # com pouca folga, descarrega o modelo logo depois de responder
+            keep = resources.config("ollama_keep_alive") if resources.room_for(resources.reserve_mb()) else 0
+            options = {"num_ctx": int(resources.config("ollama_num_ctx")), **kwargs.pop("options", {})}
+            return self.client.chat(model=self.model, options=options, keep_alive=keep, **kwargs)
+
     def analyze_news(self, title: str, source: str, body: str) -> NewsAnalysis:
         last_error: Exception | None = None
         for _ in range(2):  # modelos pequenos às vezes erram o JSON: uma nova tentativa
-            resp = self.client.chat(
-                model=self.model,
+            resp = self._chat(
                 messages=[{"role": "system", "content": SYSTEM_NEWS},
                           {"role": "user", "content": news_prompt(title, source, body, max_chars=6000)}],
                 format=NewsAnalysis.model_json_schema(),
@@ -59,8 +77,7 @@ class OllamaProvider:
         raise RuntimeError(f"Ollama devolveu JSON inválido: {last_error}")
 
     def write(self, system: str, prompt: str) -> str:
-        resp = self.client.chat(model=self.model, messages=[{"role": "system", "content": system},
-                                                            {"role": "user", "content": prompt}])
+        resp = self._chat(messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}])
         return resp.message.content
 
     def available(self) -> bool:

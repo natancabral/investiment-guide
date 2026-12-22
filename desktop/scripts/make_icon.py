@@ -1,4 +1,4 @@
-"""Gera build/icon.png (1024 px). Rodar: uv run --project ../analyzer python scripts/make_icon.py"""
+"""Gera build/icon.png (1024 px), os tamanhos do Linux em build/icons/ e src/icon.png (ícone da janela no Linux). Rodar: uv run --project ../analyzer python scripts/make_icon.py"""
 
 from pathlib import Path
 
@@ -28,4 +28,9 @@ stroke([(1000, 2700), (1650, 2050), (2130, 2530), (3060, 1500)])
 stroke([(2500, 1450), (3100, 1450), (3100, 2050)])
 out = Path(__file__).resolve().parents[1] / "build" / "icon.png"
 img.resize((1024, 1024), Image.LANCZOS).save(out)
+# Linux: o tema hicolor procura até 512 px; 1024 sozinho deixa o app sem ícone no menu e na barra
+for size in (16, 24, 32, 48, 64, 128, 256, 512):
+    (out.parent / "icons").mkdir(exist_ok=True)
+    img.resize((size, size), Image.LANCZOS).save(out.parent / "icons" / f"{size}x{size}.png")
+img.resize((512, 512), Image.LANCZOS).save(out.parents[1] / "src" / "icon.png")
 print(out)
