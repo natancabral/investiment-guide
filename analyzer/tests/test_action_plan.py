@@ -203,16 +203,45 @@ def test_drawdown_ignores_contributions():
 
 
 def test_pgbl_only_when_it_pays_off():
-    long = ap.build(ap.Answers("conservador", horizon_years=20, initial=10_000, monthly=2_000, gross_income=12_000,
+    # aporte perto do teto de 12% e prazo longo: compensa
+    long = ap.build(ap.Answers("conservador", horizon_years=20, initial=10_000, monthly=4_000, gross_income=16_000,
                                pgbl=True), MARKET, [])
-    short = ap.build(ap.Answers("conservador", horizon_years=3, initial=10_000, monthly=2_000, gross_income=12_000,
-                                pgbl=True), MARKET, [])
-    assert long["pgbl"]["used"] and long["pgbl"]["gain"] > 0 and long["pgbl"]["monthly"] == 1_000
+    assert long["pgbl"]["used"] and long["pgbl"]["gain"] > 0
     assert any(i["asset_class"] == "pgbl" for i in long["monthly"])
-    assert sum(i["amount"] for i in long["monthly"]) == pytest.approx(2_000, abs=0.5)
+    assert sum(i["amount"] for i in long["monthly"]) == pytest.approx(4_000, abs=0.5)
+    short = ap.build(ap.Answers("conservador", horizon_years=3, initial=10_000, monthly=4_000, gross_income=16_000,
+                                pgbl=True), MARKET, [])
     assert not short["pgbl"]["used"] and not any(i["asset_class"] == "pgbl" for i in short["monthly"])
     exempt = ap.pgbl(ap.Answers("moderado", gross_income=4_000))
     assert exempt["refund_year"] == 0
+
+
+def test_pgbl_refund_discounts_break_even_with_simplified():
+    """R$ 12 mil por ano com salário de R$ 12 mil: os primeiros ~R$ 5.783 só empatam com a simplificada."""
+    pg = ap.build(ap.Answers("conservador", horizon_years=20, initial=10_000, monthly=2_000, gross_income=12_000,
+                             pgbl=True), MARKET, [])["pgbl"]
+    assert pg["monthly"] == 1_000
+    assert pg["refund_year"] == pytest.approx((12_000 - 5_782.88) * 0.275, abs=1)  # não 12.000 x 27,5%
+    assert pg["ir"]["source"] == "renda" and pg["ir"]["break_even"] == pytest.approx(5_782.88, abs=0.1)
+
+
+def test_pgbl_uses_ir_profile_deductions():
+    """Com dependentes e saúde no perfil, a completa já vence sem PGBL: todo real aportado economiza 27,5%."""
+    from analyzer.ir import plan_link
+    from analyzer.ir import rules as ir_rules
+    from analyzer.ir.schemas import Answers as IrAnswers
+    from analyzer.ir.schemas import Dependent
+
+    ir = IrAnswers(year=2026, salario_mensal=16_000, saude_titular_anual=20_000, dependentes=[Dependent()],
+                   pgbl_anual=5_000)
+    ctx = plan_link.context(ir, ir_rules.code_meta(2026), "perfil", {"id": 7, "label": "2026"})
+    assert ctx.break_even == 0 and ctx.already == 5_000
+    a = ap.Answers("conservador", horizon_years=20, initial=10_000, monthly=4_000)
+    a.ir = ctx
+    pg = ap.build(a, MARKET, [])["pgbl"]
+    assert pg["ir"]["profile_id"] == 7
+    assert pg["limit_year"] == pytest.approx(ctx.limit_year)  # o limite já desconta os R$ 5 mil aportados
+    assert pg["refund_year"] == pytest.approx(pg["monthly"] * 12 * 0.275, abs=1)
 
 
 def test_pgbl_tax_is_on_the_whole_balance():
@@ -350,3 +379,20 @@ def test_warns_about_unchecked_rules():
     a = ap.Answers("conservador", horizon_years=20, initial=10_000, use_portfolio=False)
     assert any("ainda não foram conferidas" in w for w in ap.build(a, {**MARKET, "rules_unchecked": 3}, [])["warnings"])
     assert not any("conferid" in w for w in ap.build(a, MARKET, [])["warnings"])
+
+
+def test_fgts_block_outside_portfolio():
+    from analyzer.ir import plan_link
+    from analyzer.ir import rules as ir_rules
+    from analyzer.ir.schemas import Answers as IrAnswers
+
+    ir = IrAnswers(year=2026, salario_mensal=16_000, fgts_saldo=50_000)
+    a = ap.Answers("conservador", horizon_years=10, initial=10_000, monthly=2_000)
+    a.ir = plan_link.context(ir, ir_rules.code_meta(2026), "perfil", {"id": 1, "label": "2026"})
+    out = ap.build(a, MARKET, [])
+    f = out["fgts"]
+    assert f["saldo_hoje"] == 50_000 and f["final"]["saldo_today"] == pytest.approx(50_000 + f["deposito_ano"] * 10)
+    assert f["final"]["saldo"] > f["final"]["saldo_today"]  # nominal, com a inflação
+    assert "fgts" not in {x["asset_class"] for x in out["allocation"]}
+    # só a renda (sem perfil) não diz se é carteira assinada: sem FGTS
+    assert ap.build(ap.Answers("conservador", monthly=2_000, gross_income=16_000), MARKET, [])["fgts"] is None

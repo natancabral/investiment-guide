@@ -7,8 +7,9 @@ Os percentuais e hipóteses são escolhas deste projeto: ajuste aqui.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
+from typing import Any
 
 import numpy as np
 
@@ -79,7 +80,6 @@ AI_MAX_SHIFT = 0.10        # a análise da IA move cada classe no máximo 10 pon
 CRI_ROLLOVER_YEARS = 5     # FIIs de papel renovam os CRIs em ~5 anos: o IR de 5% dos CRIs novos chega aos poucos
 PGBL_MAX_SHARE = 0.5       # no máximo metade do aporte mensal vai para o PGBL; o resto segue o plano
 REFUND_MONTH = 5           # a restituição do IR cai por volta de maio do ano seguinte e volta para o plano
-IR_EXEMPT_MONTHLY = 5_000  # renda mensal isenta de IR (Lei 15.270/2025): abaixo disso o PGBL não devolve nada
 # Tipo de cada FII acompanhado: a lista de compras escolhe no máximo um por tipo
 FII_KIND = {"MXRF11": "papel", "KNCR11": "papel", "KNIP11": "papel", "CPTS11": "papel", "IRDM11": "papel",
             "RECR11": "papel", "HGCR11": "papel", "KNSC11": "papel", "HGLG11": "logística", "BTLG11": "logística",
@@ -104,6 +104,8 @@ class Answers:
     pgbl: bool = False                # faz a declaração completa e contribui ao INSS: o plano avalia o PGBL
     use_portfolio: bool = True        # descontar a carteira importada da B3 da compra de hoje
     gross_income: float = 0.0         # opcional, só para o desconto do PGBL
+    # contexto do IR (perfil do questionário ou só a renda): quanto o PGBL economiza de verdade
+    ir: Any = field(default=None, compare=False, repr=False)
 
 
 def reserve_share(a: Answers) -> float:
@@ -793,34 +795,75 @@ def warnings(a: Answers, weights: dict[str, float], market: dict | None = None, 
     return out
 
 
-def pgbl(a: Answers) -> dict | None:
-    """Limite de dedução e restituição máxima (quem tem renda informada)."""
+def ir_context(a: Answers):
+    """Contexto do IR do plano: o que a API montou (perfil do questionário ou renda, com as regras do banco) ou,
+    sem ele, um caso mínimo só com a renda e as regras do código."""
+    if a.ir is not None:
+        return a.ir
     if a.gross_income <= 0:
         return None
-    yearly = a.gross_income * 12
-    limit = tax.pgbl_deduction_limit(yearly)
-    marginal = 0.0 if a.gross_income <= IR_EXEMPT_MONTHLY else 0.275
-    return {"limit_year": round(limit, 2), "refund_year": round(tax.pgbl_refund(limit, yearly, marginal), 2),
-            "marginal": marginal}
+    from analyzer.ir import plan_link
+    from analyzer.ir import rules as ir_rules
+
+    year = date.today().year
+    return plan_link.from_income(a.gross_income, year, ir_rules.code_meta(year))
+
+
+def pgbl(a: Answers) -> dict | None:
+    """Limite que ainda cabe no ano e a economia real de IR se aportar tudo (já descontado o empate com a
+    declaração simplificada), pelo motor do módulo IR."""
+    ctx = ir_context(a)
+    if ctx is None:
+        return None
+    refund = ctx.savings(ctx.limit_year)
+    return {"limit_year": round(ctx.limit_year, 2), "refund_year": round(refund, 2),
+            "marginal": round(refund / ctx.limit_year, 4) if ctx.limit_year else 0.0, "ir": ctx.summary()}
 
 
 def pgbl_plan(a: Answers, weights: dict[str, float], market: dict, buys: dict[str, float] | None) -> dict | None:
     """Decide se parte do aporte mensal vai para o PGBL, comparando o fim do prazo com e sem ele (cenário base).
 
-    O PGBL abate até 12% da renda bruta no IR (declaração completa) e a restituição volta para o plano, mas no
-    resgate paga IR sobre o valor todo pela tabela regressiva (35% até 2 anos, 10% depois de 10).
+    O PGBL abate até 12% da renda tributável no IR e a restituição volta para o plano, mas no resgate paga IR
+    sobre o valor todo pela tabela regressiva (35% até 2 anos, 10% depois de 10). A restituição vem do motor do
+    IR: os primeiros reais só empatam a completa com a simplificada e não devolvem nada.
+    Com perfil do IR o plano avalia sozinho; só com a renda, quando a pessoa pediu (a.pgbl).
     """
     info = pgbl(a)
-    if not info or not a.pgbl or a.monthly <= 0:
+    if not info or a.monthly <= 0 or (info["ir"]["source"] == "renda" and not a.pgbl):
         return None
+    ctx = ir_context(a)
     monthly = round(min(info["limit_year"] / 12, a.monthly * PGBL_MAX_SHARE), 2)
-    refund = round(tax.pgbl_refund(monthly * 12, a.gross_income * 12, info["marginal"]), 2)
+    refund = round(ctx.savings(monthly * 12), 2)
     plan = {**info, "monthly": monthly, "refund_year": refund, "used": True}
+    if monthly <= 0:
+        return {**plan, "used": False, "final_with": None, "final_without": None, "gain": 0.0}
     without = project(a, weights, market, buys)[-1]["base"]
     with_pgbl = project(a, weights, market, buys, plan)[-1]["base"]
     plan.update(final_with=with_pgbl, final_without=without, gain=round(with_pgbl - without, 2),
                 used=with_pgbl > without and refund > 0)
     return plan
+
+
+def fgts_block(a: Answers, market: dict) -> dict | None:
+    """FGTS fora da carteira: saldo de hoje mais os depósitos do salário (do perfil do IR), ano a ano.
+
+    Hipótese: rende o mesmo que a inflação (ganho real zero). Pela lei rende 3% ao ano mais a TR e parte do
+    resultado do fundo; o STF (ADI 5090) garantiu no mínimo o IPCA. Os depósitos acompanham a inflação
+    (salário corrigido todo ano). Não entra nos percentuais, nas compras nem na projeção da carteira.
+    """
+    ctx = ir_context(a)
+    info = getattr(ctx, "fgts", None) if ctx is not None else None
+    if not info:
+        return None
+    start, deposit = info.get("saldo_inicio") or 0.0, info["depositos_ano"]
+    prices, rows = 1.0, []
+    for y, (inflation, _) in enumerate(macro_path(market, a.horizon_years)):
+        prices *= 1 + inflation
+        today = start + deposit * (y + 1)
+        rows.append({"year": y + 1, "saldo_today": round(today, 2), "saldo": round(today * prices, 2)})
+    return {"deposito_ano": deposit, "deposito_mensal": info["deposito_mensal"], "saldo_hoje": start,
+            "saldo_informado": info.get("saldo_inicio") is not None, "anos": rows,
+            "final": rows[-1] if rows else None}
 
 
 GROUP = {"reserva": "reserva", "selic": "reserva", "ipca": "renda_fixa_longa", "pre": "renda_fixa_longa",
@@ -1034,6 +1077,7 @@ def _build(a: Answers, market: dict, positions: list[dict], view: dict[str, floa
         "rates": average,
         "history": market.get("history", {}),
         "pgbl": pg or pgbl(a),
+        "fgts": fgts_block(a, market),
         "warnings": warnings(a, weights, market, today + monthly, mc) + extra_warnings,
         "bond_risk": [r for b in bonds_used if (r := valuation.bond_risk(b))],
         "fii_valuation": fii_val,

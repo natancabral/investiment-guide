@@ -8,6 +8,8 @@ from datetime import UTC, date, datetime, timedelta
 from analyzer import db
 from analyzer.collector.service import collect_all
 from analyzer.crypto import market as crypto
+from analyzer.ir import mei_occupations
+from analyzer.ir import rules as ir_rules
 from analyzer.mail import accounts as mail_accounts
 from analyzer.mail import service as mail
 from analyzer.market import b3, fixed_income, institutions, macro, tesouro
@@ -104,6 +106,27 @@ def job_plan_rules(force: bool = False) -> None:
         run.add(plan_rules.refresh())
 
 
+def job_ir_rules(force: bool = False) -> None:
+    """Regras do IR: confere as vencidas nas fontes oficiais. Semanal; diária de fevereiro a maio (época da
+    declaração), no máximo uma tentativa a cada 12 h."""
+    days = 1 if 2 <= datetime.now(UTC).month <= 5 else ir_rules.STALE_DAYS
+    if not force:
+        if not ir_rules.stale(ir_rules.rows(ir_rules.effective_year(datetime.now(UTC).year)), days):
+            return
+        if _ran_recently("ir_rules", 12):
+            return
+    with db.track("ir_rules") as run:
+        run.add(ir_rules.refresh(force=force, days=days))
+
+
+def job_mei_occupations() -> None:
+    """Lista oficial de ocupações do MEI: atualiza uma vez por mês (ou na primeira vez)."""
+    if not mei_occupations.stale():
+        return
+    with db.track("mei_occupations") as run:
+        run.add(mei_occupations.update())
+
+
 def job_institution_suggestions(min_days: float = 30, manual: bool = False) -> None:
     """Claude com busca na web sugere instituições novas. Mensal; sem Claude, o ciclo só pula."""
     if _ran_recently("institution_suggestions", min_days * 24):
@@ -142,7 +165,7 @@ def job_email() -> None:
 
 def cycle() -> None:
     """Um ciclo completo. Falha de um job não impede os outros."""
-    for job in (job_market, job_alerts, job_crypto, job_signals, job_email, job_news, job_html_sources, job_fees, job_fixed_income, job_plan_rules,
+    for job in (job_market, job_alerts, job_crypto, job_signals, job_email, job_news, job_html_sources, job_fees, job_fixed_income, job_plan_rules, job_ir_rules, job_mei_occupations,
                 job_institution_suggestions):
         try:
             job()
@@ -152,5 +175,5 @@ def cycle() -> None:
 
 JOBS = {"collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
         "digest": job_digest, "alerts": job_alerts, "fees": lambda: job_fees(0), "fixed_income": lambda: job_fixed_income(0),
-        "plan_rules": lambda: job_plan_rules(force=True),
+        "plan_rules": lambda: job_plan_rules(force=True), "ir_rules": lambda: job_ir_rules(force=True), "mei_occupations": job_mei_occupations,
         "institution_suggestions": lambda: job_institution_suggestions(0, manual=True), "cycle": cycle}

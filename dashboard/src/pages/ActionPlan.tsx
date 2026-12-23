@@ -12,6 +12,8 @@ import MoneyInput from "../components/MoneyInput";
 import PlanRules from "../components/PlanRules";
 import ExportMenu from "../components/ExportMenu";
 import PlanHistory, { type PlanRun } from "../components/PlanHistory";
+import { useChartColors } from "../theme";
+import Download from "../components/Download";
 
 interface Hist { since: string; until: string; nominal: number; real: number; volatility: number; max_drop: number; worst_12m: number; best_12m: number; window_years: number; p10: number; p50: number; p90: number }
 interface Plan {
@@ -21,7 +23,8 @@ interface Plan {
   projection: { year: number; invested: number; pessimista: number; base: number; otimista: number; base_today: number; invested_today: number; pessimista_today: number; tax: number; reserve: number; pgbl: number }[];
   rates: Record<string, [number, number, number]>;
   history: Record<string, Hist>;
-  pgbl: { limit_year: number; refund_year: number; marginal: number; monthly?: number; used?: boolean; final_with?: number; final_without?: number; gain?: number } | null;
+  pgbl: { limit_year: number; refund_year: number; marginal: number; monthly?: number; used?: boolean; final_with?: number; final_without?: number; gain?: number;
+    ir?: { source: "perfil" | "renda"; profile_id: number | null; profile_label: string; year: number; rules_year: number; limit_year: number; already: number; break_even: number | null; best_now: string; pending: string[] } } | null;
   portfolio: { have: number; ignored: number; groups: { group: string; target: number; before: number; after: number; buy: number }[] } | null;
   fii_paper_share: number; fii_etf_share?: number; rules_unchecked?: number; run_id?: number | null;
   ai: { error?: string; adjust?: Record<string, number>; applied?: Record<string, number> | null; before?: Record<string, number>;
@@ -45,6 +48,7 @@ interface Plan {
     convexity: number; dv01_per_1000: number; up_1pp: number; down_1pp: number; implied_vna?: number }[];
   fii_valuation?: { symbol: string; kind: string; price: number; dy_12m: number; pvp: number | null; bazin_ceiling: number;
     margin_to_ceiling: number; reference: string; reference_rate: number | null; premium: number | null; month: string | null; price_date?: string | null }[];
+  fgts?: null | { deposito_ano: number; deposito_mensal: number; saldo_hoje: number; saldo_informado: boolean; anos: { year: number; saldo: number; saldo_today: number }[]; final: { year: number; saldo: number; saldo_today: number } | null };
   retirement_income?: { year: number; rates: { rate: number; p10: number; p50: number; p90: number }[] } | null;
   ipca_ladder?: { amount: number; rate: number; duration: number; up_1pp: number;
     rungs: { bond: string; maturity: string; rate: number; weight: number; amount: number; duration: number; up_1pp: number }[];
@@ -62,7 +66,7 @@ const AI_NAME = Object.fromEntries(AIS.map(([k, v]) => [k, v.split(" (")[0]]));
 const pp = (d: number) => `${d > 0 ? "+" : ""}${(d * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} p.p.`;
 const EMPTY = {
   has_initial: "sim", initial: 10000 as number | "", monthly: 1000 as number | "", horizon_years: 10, reserve: "nao", reserve_pct: "" as number | "",
-  profile: "", drop_reaction: "espero", max_drop: "" as string, exterior: "pouco", exterior_via: "b3", cripto: "nao", gross_income: "" as number | "", pgbl: "nao", use_portfolio: "sim", ai: "sim",
+  profile: "", drop_reaction: "espero", max_drop: "" as string, exterior: "pouco", exterior_via: "b3", cripto: "nao", gross_income: "" as number | "", pgbl: "nao", ir_profile_id: "auto" as number | "auto" | "nenhum", use_portfolio: "sim", ai: "sim",
   ai_providers: [] as string[],
 };
 type Form = typeof EMPTY;
@@ -72,7 +76,7 @@ const fromBody = (b: Record<string, any>): Form => ({
   has_initial: b.initial > 0 ? "sim" : "nao", initial: b.initial > 0 ? b.initial : EMPTY.initial,
   reserve: b.reserve ? "sim" : "nao", reserve_pct: b.reserve_pct == null ? "" : Math.round(b.reserve_pct * 100),
   max_drop: b.max_drop == null ? "nao_sei" : String(Math.round(b.max_drop * 100)), cripto: b.cripto ? "sim" : "nao",
-  gross_income: b.gross_income || "", pgbl: b.pgbl ? "sim" : "nao", use_portfolio: b.use_portfolio === false ? "nao" : "sim",
+  gross_income: b.gross_income || "", pgbl: b.pgbl ? "sim" : "nao", ir_profile_id: b.ir_profile_id ?? "nenhum", use_portfolio: b.use_portfolio === false ? "nao" : "sim",
   ai: b.ai ? "sim" : "nao", ai_providers: b.ai_providers ?? [],
 });
 
@@ -114,10 +118,21 @@ function Question({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default function ActionPlan() {
+  const c = useChartColors();
   const [f, setF] = useState<Form>(saved);
   const [picked, setPicked] = useState<Item | null>(null);
-  const toBody = ({ has_initial, cripto, reserve, reserve_pct, gross_income, max_drop, pgbl, use_portfolio, ai, ai_providers, ...body }: Form) => ({
-    ...body, ai: ai === "sim", ai_providers: ai === "sim" ? ai_providers : [], pgbl: pgbl === "sim" && Number(gross_income) > 0, use_portfolio: use_portfolio === "sim", max_drop: max_drop === "" || max_drop === "nao_sei" ? null : +max_drop / 100, initial: has_initial === "sim" ? body.initial : 0, cripto: cripto === "sim", reserve: reserve === "sim",
+  // perfis do questionário de IR (do ano mais novo para o mais antigo): "auto" usa o principal (não cenário)
+  // do ano atual; sem ele, o mais recente salvo
+  const irProfiles = useQuery({ queryKey: ["ir-profiles", "all"], queryFn: () => api<{ id: number; year: number; label: string; scenario: boolean }[]>("/ir/profiles") });
+  const thisYear = new Date().getFullYear();
+  const irPick = (v: Form["ir_profile_id"]) => {
+    if (v === "nenhum") return null;
+    const list = irProfiles.data ?? [];
+    if (v !== "auto") return list.some((p) => p.id === v) ? v : null;
+    return (list.find((p) => p.year === thisYear && !p.scenario) ?? list.find((p) => !p.scenario) ?? list[0])?.id ?? null;
+  };
+  const toBody = ({ has_initial, cripto, reserve, reserve_pct, gross_income, max_drop, pgbl, use_portfolio, ai, ai_providers, ir_profile_id, ...body }: Form) => ({
+    ...body, ir_profile_id: irPick(ir_profile_id), ai: ai === "sim", ai_providers: ai === "sim" ? ai_providers : [], pgbl: pgbl === "sim" && Number(gross_income) > 0, use_portfolio: use_portfolio === "sim", max_drop: max_drop === "" || max_drop === "nao_sei" ? null : +max_drop / 100, initial: has_initial === "sim" ? body.initial : 0, cripto: cripto === "sim", reserve: reserve === "sim",
     reserve_pct: reserve_pct === "" ? null : reserve_pct / 100, gross_income: gross_income || 0,
   });
   const qc = useQueryClient();
@@ -157,7 +172,7 @@ export default function ActionPlan() {
   return (
     <div ref={page}>
       <div className="page-head"><h2>Plano de Ação</h2><div className="row">
-        {p?.run_id && <a className="btn sec" href={`/api/plan/runs/${p.run_id}/json`} download title="Respostas, resultado completo e cenário do dia">Baixar JSON</a>}
+        {p?.run_id && <Download className="sec" href={`/api/plan/runs/${p.run_id}/json`} fallbackName="plano.json" title="Respostas, resultado completo e cenário do dia">Baixar JSON</Download>}
         <ExportMenu target={page} name="plano-de-acao" /></div></div>
       <p className="sub">Responda às perguntas para ver uma carteira modelo, o que comprar e uma projeção de até 30 anos. A divisão parte do seu perfil e se ajusta ao juro real do Tesouro de hoje; a projeção usa o Focus, os títulos à venda, os impostos e custos da tabela abaixo e mil cenários sorteados do histórico. É um simulador educacional: não é uma recomendação e não garante lucro.</p>
 
@@ -173,8 +188,17 @@ export default function ActionPlan() {
         {choice("exterior", "Quer investir fora do país?", [["nao", "Não"], ["pouco", "Um pouco"], ["bastante", "Bastante"]])}
         {f.exterior !== "nao" && choice("exterior_via", "Como investir fora?", [["b3", "ETF na bolsa brasileira"], ["fora", "Conta em corretora no exterior"]])}
         {choice("cripto", "Quer uma aposta em cripto?", [["nao", "Não"], ["sim", "Sim, uma parte pequena"]])}
-        <Question label="Renda bruta mensal (opcional, para o desconto de IR do PGBL)"><MoneyInput value={f.gross_income} placeholder="0" onChange={(v) => set("gross_income", v)} /></Question>
-        {Number(f.gross_income) > 0 && choice("pgbl", "Faz a declaração completa do IR e contribui ao INSS?", [["nao", "Não (ou não sei)"], ["sim", "Sim: avaliar o PGBL no plano"]])}
+        {(irProfiles.data?.length ?? 0) > 0 && <Question label="Usar meu perfil do Imposto de Renda no PGBL?">
+          <select value={String(f.ir_profile_id)} onChange={(e) => set("ir_profile_id", e.target.value === "auto" || e.target.value === "nenhum" ? e.target.value : +e.target.value)}>
+            <option value="auto">Sim, o principal ({irProfiles.data!.find((p) => p.id === irPick("auto"))?.label})</option>
+            {irProfiles.data!.map((p) => <option key={p.id} value={p.id}>{p.year} · {p.label || `Perfil ${p.id}`}{p.scenario ? " (cenário)" : ""}</option>)}
+            <option value="nenhum">Não, usar só a renda abaixo</option>
+          </select></Question>}
+        {irPick(f.ir_profile_id) == null && <>
+          <Question label="Renda bruta mensal (opcional, para o desconto de IR do PGBL)"><MoneyInput value={f.gross_income} placeholder="0" onChange={(v) => set("gross_income", v)} /></Question>
+          {Number(f.gross_income) > 0 && choice("pgbl", "Contribui ao INSS e quer avaliar o PGBL?", [["nao", "Não (ou não sei)"], ["sim", "Sim: avaliar o PGBL no plano"]])}
+          <p className="muted small full">Para uma conta mais precisa (INSS, dependentes, saúde, MEI e o que já aportou), responda o <Link to="/irpf">questionário do Imposto de Renda</Link>.</p>
+        </>}
         {f.has_initial === "sim" && choice("use_portfolio", "Descontar o que já tenho na carteira importada?", [["sim", "Sim: comprar o que falta"], ["nao", "Não: dividir tudo pelos percentuais"]])}
         {choice("ai", "Usar a análise da IA com o cenário de hoje?", [["sim", "Sim: a IA lê notícias e números do dia e ajusta os percentuais"], ["nao", "Não: só o cálculo"]])}
         {f.ai === "sim" && <fieldset className="full" style={{ border: 0, padding: 0, margin: 0 }}>
@@ -295,7 +319,7 @@ export default function ActionPlan() {
 
         <h3>Projeção ano a ano</h3>
         <div className="chartbox" style={{ height: 300 }}><ResponsiveContainer><LineChart data={p.projection}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="year" tickFormatter={(y) => `ano ${y}`} /><YAxis width={100} tickFormatter={(v) => brl(v)} /><Tooltip formatter={(v) => brl(Number(v))} labelFormatter={(y) => `ano ${y}`} /><Legend />
-          {([["pessimista", "#b91c1c"], ["base", "#8b5cf6"], ["otimista", "#15803d"], ["invested", "#9ca3af"]] as const).map(([k, c]) => <Line key={k} dataKey={k} name={k === "invested" ? "você colocou" : k} stroke={c} strokeWidth={2} dot={false} isAnimationActive={false} />)}</LineChart></ResponsiveContainer></div>
+          {([["pessimista", c.down], ["base", c.main], ["otimista", c.up], ["invested", c.ref]] as const).map(([k, c]) => <Line key={k} dataKey={k} name={k === "invested" ? "você colocou" : k} stroke={c} strokeWidth={2} dot={false} isAnimationActive={false} />)}</LineChart></ResponsiveContainer></div>
         <table><thead><tr><th>Ano</th><th>Você colocou</th><th>Pessimista</th><th>Base</th><th>Otimista</th><th>IR na base</th><th>Você colocou em dinheiro de hoje</th><th>Base em dinheiro de hoje</th><th>Pessimista em dinheiro de hoje</th></tr></thead>
           <tbody>{p.projection.map((r) => <tr key={r.year}><td>{r.year}</td><td>{brl(r.invested)}</td><td className={r.pessimista < r.invested ? "negativo" : ""}>{brl(r.pessimista)}</td><td><b>{brl(r.base)}</b></td><td>{brl(r.otimista)}</td><td>{brl(r.tax)}</td><td>{brl(r.invested_today)}</td><td>{brl(r.base_today)}</td><td className={r.pessimista_today < r.invested_today ? "negativo" : ""}>{brl(r.pessimista_today)}</td></tr>)}</tbody></table>
         <p className="muted">Valores já sem o IR se você resgatasse naquele ano: renda fixa pela tabela regressiva; ações, exterior e cripto a 15%, com a isenção de vendas mensais (R$ 20 mil em ações avulsas, R$ 35 mil em cripto) supondo o resgate espalhado em 12 meses; FIIs com rendimento isento e 20% sobre a valorização da cota{p.fii_etf_share ? `; no ETF de FIIs (${pct(p.fii_etf_share, 0)} dos FIIs do plano), 20% sobre todo o ganho, porque ele reinveste os rendimentos, e taxa de administração de 0,30% ao ano` : ""}{p.fii_paper_share > 0 ? `; nos FIIs de papel (${pct(p.fii_paper_share, 0)} dos FIIs do plano), o rendimento cai aos poucos com os 5% de IR sobre CRIs emitidos desde 2027` : ""}. Já descontados: custódia do Tesouro, taxa de administração dos ETFs e, se investir fora, IOF da remessa e spread de câmbio. Não inclui corretagem.{p.rules_unchecked ? ` Atenção: ${p.rules_unchecked} das regras de imposto e custo usadas aqui ainda estão com o valor inicial do projeto, sem conferência na fonte.` : ""} Selic e inflação seguem o Focus (a Selic do ano é a média entre o fim do ano anterior e o deste) e depois convergem ao longo prazo em 5 anos: {p.macro_path.slice(0, 6).map((m) => `${m.year}: Selic ${pct(m.selic, 1)}, IPCA ${pct(m.ipca, 1)}`).join("; ")}. O título de hoje rende a taxa contratada só para o dinheiro aplicado nos próximos 12 meses; aportes depois disso compram à taxa de longo prazo. Retorno médio ao ano (pessimista / base / otimista): {Object.entries(p.rates).map(([k, r]) => `${k}: ${r.map((x) => pct(x, 1)).join(" / ")}`).join("; ")}.</p>
@@ -307,9 +331,9 @@ export default function ActionPlan() {
           <div className="chartbox" style={{ height: 280 }} data-export-data={JSON.stringify({ cols: ["Ano", "1 em 10 abaixo de (dinheiro de hoje)", "Cenário do meio", "1 em 10 acima de", "Você colocou (dinheiro de hoje)"], rows: p.monte_carlo.years.map((y) => [y.year, brl(y.p10), brl(y.p50), brl(y.p90), p.projection[y.year - 1] ? brl(p.projection[y.year - 1].invested_today) : "—"]) })}><ResponsiveContainer><ComposedChart data={p.monte_carlo.years.map((y) => ({ ...y, band: [y.p10, y.p90], invested: p.projection[y.year - 1]?.invested_today }))}>
             <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="year" tickFormatter={(y) => `ano ${y}`} /><YAxis width={100} tickFormatter={(v) => brl(v)} />
             <Tooltip formatter={(v) => (Array.isArray(v) ? `${brl(Number(v[0]))} a ${brl(Number(v[1]))}` : brl(Number(v)))} labelFormatter={(y) => `ano ${y}`} /><Legend />
-            <Area dataKey="band" name="8 em cada 10 cenários" fill="#8b5cf6" fillOpacity={0.18} stroke="none" isAnimationActive={false} />
-            <Line dataKey="p50" name="cenário do meio" stroke="#8b5cf6" strokeWidth={2} dot={false} isAnimationActive={false} />
-            <Line dataKey="invested" name="você colocou (dinheiro de hoje)" stroke="#9ca3af" strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Area dataKey="band" name="8 em cada 10 cenários" fill={c.main} fillOpacity={0.18} stroke="none" isAnimationActive={false} />
+            <Line dataKey="p50" name="cenário do meio" stroke={c.main} strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Line dataKey="invested" name="você colocou (dinheiro de hoje)" stroke={c.ref} strokeWidth={2} dot={false} isAnimationActive={false} />
           </ComposedChart></ResponsiveContainer></div>
           <p className="muted">A tendência de cada classe é a do cenário base; a oscilação vem do histórico desde 2004, sorteando blocos de 12 meses com juros, inflação, bolsa e dólar do mesmo período. Títulos comprados hoje rendem a taxa contratada até o vencimento, mas antes disso entram pelo preço de mercado: o juro deles oscila cerca de 1,2 ponto por ano e tende a subir quando a bolsa cai. A queda no caminho é medida como a cota de um fundo, sem contar os aportes. FIIs usam 60% da oscilação do Ibovespa e cripto o triplo dela, por falta de histórico longo.</p>
         </>}
@@ -345,10 +369,20 @@ export default function ActionPlan() {
         </> : <p className="err">Histórico longo indisponível agora: a projeção usou hipóteses fixas.</p>}
 
         {p.pgbl && <><h3>Desconto no IR com PGBL</h3>
-          {p.pgbl.used === undefined ? <p>Com declaração completa e contribuindo ao INSS, aplicar até <b>{brl(p.pgbl.limit_year)}</b> por ano em PGBL reduz o IR em cerca de <b>{brl(p.pgbl.refund_year)}</b>{p.pgbl.marginal ? " (considerando a faixa de 27,5%)" : ""}. Responda "Sim" na pergunta da declaração completa para o plano calcular se compensa no seu prazo.</p>
-            : p.pgbl.used ? <p><b>Compensa no seu prazo.</b> O plano põe <b>{brl(p.pgbl.monthly!)}</b> por mês no PGBL (até 12% da renda bruta e no máximo metade do aporte) e reinveste nos percentuais a restituição de cerca de <b>{brl(p.pgbl.refund_year)}</b> por ano. No fim do prazo, no cenário base e já descontado o IR: <b>{brl(p.pgbl.final_with!)}</b> com PGBL contra {brl(p.pgbl.final_without!)} sem ele (<b>+{brl(p.pgbl.gain!)}</b>). A parte no PGBL chega a {brl(p.projection.at(-1)!.pgbl)}.</p>
+          {p.pgbl.ir && <p className="muted small">{p.pgbl.ir.source === "perfil"
+            ? <>Conta feita com o seu perfil do IR <Link to="/irpf">“{p.pgbl.ir.profile_label}”</Link> (regras de {p.pgbl.ir.rules_year}){p.pgbl.ir.already > 0 && <>, descontando {brl(p.pgbl.ir.already)} já aportados no ano</>}.</>
+            : <>Conta feita só com a renda informada (INSS estimado, sem dependentes nem outras deduções). <Link to="/irpf">Responda o questionário do IR</Link> para usar seus dados.</>}
+            {" "}{p.pgbl.ir.break_even ? <>Os primeiros <b>{brl(p.pgbl.ir.break_even)}</b> aportados no ano só empatam a declaração completa com a simplificada e não devolvem nada.</> : p.pgbl.ir.break_even === 0 ? <>A declaração completa já vale a pena sem PGBL: cada real aportado reduz o imposto.</> : null}
+            {p.pgbl.ir.pending.length > 0 && <> Regras ainda pendentes de confirmação: {p.pgbl.ir.pending.join(", ")}.</>}</p>}
+          {p.pgbl.used === undefined ? <p>Com declaração completa e contribuindo ao INSS, aplicar até <b>{brl(p.pgbl.limit_year)}</b> por ano em PGBL reduz o IR em cerca de <b>{brl(p.pgbl.refund_year)}</b> ({pct(p.pgbl.marginal, 1)} do aporte). Responda "Sim" na pergunta do PGBL para o plano calcular se compensa no seu prazo.</p>
+            : p.pgbl.used ? <p><b>Compensa no seu prazo.</b> O plano põe <b>{brl(p.pgbl.monthly!)}</b> por mês no PGBL (até 12% da renda tributável e no máximo metade do aporte) e reinveste nos percentuais a restituição de cerca de <b>{brl(p.pgbl.refund_year)}</b> por ano. No fim do prazo, no cenário base e já descontado o IR: <b>{brl(p.pgbl.final_with!)}</b> com PGBL contra {brl(p.pgbl.final_without!)} sem ele (<b>+{brl(p.pgbl.gain!)}</b>). A parte no PGBL chega a {brl(p.projection.at(-1)!.pgbl)}.</p>
             : <p><b>Não compensa no seu prazo.</b> {p.pgbl.refund_year > 0 ? <>O desconto seria de cerca de {brl(p.pgbl.refund_year)} por ano, mas o PGBL paga IR sobre o valor todo no resgate (35% até 2 anos, 10% só depois de 10): no fim do prazo ficaria {brl(p.pgbl.final_with!)} contra {brl(p.pgbl.final_without!)} sem ele.</> : <>Com essa renda você já está isento de IR, então não há o que deduzir.</>}</p>}
-          <p className="muted">Supõe um PGBL de renda fixa que acompanha a Selic, com taxa de administração de 0,8% ao ano e tabela regressiva. A restituição usa a faixa de 27,5%; se a sua faixa for menor, o desconto é menor.</p></>}
+          <p className="muted">Supõe um PGBL de renda fixa que acompanha a Selic, com taxa de administração de 0,8% ao ano e tabela regressiva. A restituição sai da simulação do Imposto de Renda (simplificada x completa, com a sua faixa), e volta para o plano em maio de cada ano.</p></>}
+        {p.fgts?.final && <><h3>FGTS (fora da carteira)</h3>
+          <p>A empresa deposita cerca de <b>{brl(p.fgts.deposito_mensal)}</b> por mês ({brl(p.fgts.deposito_ano)} por ano, com férias e 13º) no seu FGTS.
+            {p.fgts.saldo_informado ? <> Partindo de {brl(p.fgts.saldo_hoje)} hoje,</> : <> Sem o saldo de hoje (informe no <Link to="/irpf">questionário do IR</Link>),</>}
+            {" "}em {p.fgts.final.year} {p.fgts.final.year === 1 ? "ano" : "anos"} ele chega a cerca de <b>{brl(p.fgts.final.saldo)}</b> ({brl(p.fgts.final.saldo_today)} em dinheiro de hoje).</p>
+          <p className="muted">Não entra nos percentuais, nas compras nem na projeção da carteira: é seu, mas só sai em casos da lei (demissão sem justa causa, compra da casa própria, aposentadoria, doença grave). Pode servir de entrada para um imóvel. Hipótese: rende o mesmo que a inflação (pela lei, 3% ao ano mais a TR e parte do resultado do fundo; o STF garantiu no mínimo o IPCA) e os depósitos acompanham a inflação.</p></>}
 
         <h3>Como diversificar</h3>
         <table><thead><tr><th>Classe</th><th>Plano</th><th>Sua carteira hoje</th><th>Ação</th></tr></thead>

@@ -83,11 +83,6 @@ def test_iof():
     assert tax.iof_rate(1) == 0.96 and tax.iof_rate(29) == 0.03 and tax.iof_rate(30) == 0.0
 
 
-def test_pgbl_refund():
-    assert tax.pgbl_refund(28_800, 240_000) == pytest.approx(7_920)
-    assert tax.pgbl_refund(40_000, 240_000) == pytest.approx(7_920)
-
-
 def test_rebalance():
     rows = rebalance.deviations({"reserva": 70, "acoes": 30}, {"reserva": 0.5, "acoes": 0.5})
     assert rows[0]["out_of_band"] and abs(rows[0]["diff"]) == pytest.approx(0.2)

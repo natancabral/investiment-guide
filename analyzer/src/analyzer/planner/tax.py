@@ -99,10 +99,4 @@ def compare_products(cdi_annual: float, days: int) -> list[dict]:
                     "net_pct_cdi": net / cdi_annual})
     return sorted(out, key=lambda r: r["net"], reverse=True)
 
-
-def pgbl_deduction_limit(annual_taxable_income: float) -> float:
-    return annual_taxable_income * 0.12
-
-
-def pgbl_refund(annual_contribution: float, annual_taxable_income: float, marginal: float = 0.275) -> float:
-    return min(annual_contribution, pgbl_deduction_limit(annual_taxable_income)) * marginal
+# PGBL: a economia real de IR (com o empate da declaração simplificada) sai de analyzer/ir/engine.py.

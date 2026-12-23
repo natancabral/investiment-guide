@@ -42,6 +42,10 @@ from analyzer.config import (
     stored_secrets,
 )
 from analyzer.crypto.market import fear_greed_latest
+from analyzer.ir import plan_link as ir_plan_link
+from analyzer.ir import rules as ir_rules
+from analyzer.ir import store as ir_store
+from analyzer.ir.api import router as ir_router
 from analyzer.jobs import JOBS
 from analyzer.mail import accounts as mail_accounts
 from analyzer.mail import service as mail
@@ -55,6 +59,7 @@ from analyzer.planner import history as plan_history
 from analyzer.planner import rules as plan_rules
 from analyzer.planner.retirement_mc import DEFAULT_ALLOCATION
 from analyzer.portfolio import importer, purchases
+from analyzer.signals import chart_view
 from analyzer.signals.service import latest_signals
 
 log = logging.getLogger(__name__)
@@ -84,6 +89,7 @@ def create_app(with_scheduler: bool = True, run_now: bool = True) -> FastAPI:
     trace.install(setting("trace"))
     app.middleware("http")(_trace_request)
     app.include_router(router)
+    app.include_router(ir_router)
     if dashboard := os.getenv("DASHBOARD_DIR"):
         _serve_dashboard(app, Path(dashboard).resolve())
     return app
@@ -296,6 +302,40 @@ def signals() -> list[dict]:
     return latest_signals()
 
 
+def _chart_inputs(symbol: str) -> tuple:
+    """Sinal atual e fechamentos diários (sem fuso) do ativo."""
+    from analyzer.market import b3
+
+    symbol = symbol.upper()
+    close = b3.load_closes(symbol, days=1900)
+    if close.empty:
+        raise HTTPException(404, "sem cotações para este ativo")
+    if close.index.tz is not None:
+        close.index = close.index.tz_localize(None)
+    signal = next((s for s in latest_signals() if s["symbol"] == symbol), None)
+    return signal, close
+
+
+@router.get("/chart-analysis/{symbol}")
+def chart_analysis_cached(symbol: str) -> dict:
+    """Leitura já feita para o candle e o sinal atuais; null se ainda não pediram."""
+    signal, close = _chart_inputs(symbol)
+    return {"analysis": chart_view.cached(symbol.upper(), signal, close), "disclaimer": DISCLAIMER}
+
+
+@router.post("/chart-analysis/{symbol}")
+def chart_analysis(symbol: str) -> dict:
+    """A IA principal da fila do Plano compara o modelo da plataforma com o desenho do gráfico."""
+    signal, close = _chart_inputs(symbol)
+    try:
+        analysis = chart_view.ask(symbol.upper(), signal, close)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)[:500]) from None
+    return {"analysis": analysis, "disclaimer": DISCLAIMER}
+
+
 @router.get("/signals/{symbol}/history")
 def signal_history(symbol: str, limit: int = 200) -> list[dict]:
     rows = db.fetch_all("SELECT created_at, zone, score FROM signals WHERE symbol = %s ORDER BY created_at DESC "
@@ -495,6 +535,21 @@ class ActionPlanIn(BaseModel):
     # IAs escolhidas para a análise (analisam em paralelo e os ajustes são juntados pela média); vazio = fila "plan"
     ai_providers: list[str] = Field(default_factory=list, max_length=4)
     gross_income: float = Field(0, ge=0)
+    # perfil do questionário de IR: o PGBL do plano passa a usar INSS, dependentes, saúde, MEI e o já aportado
+    ir_profile_id: int | None = None
+
+
+def _plan_answers(body: ActionPlanIn) -> action_plan.Answers:
+    """Respostas do plano com o contexto do IR (perfil escolhido ou só a renda), com as regras do banco."""
+    answers = action_plan.Answers(**body.model_dump(exclude={"ai", "ai_providers", "ir_profile_id"}))
+    if body.ir_profile_id is not None:
+        profile = ir_store.get_profile(body.ir_profile_id)
+        if not profile:
+            raise HTTPException(404, "perfil de IR não encontrado")
+        answers.ir = ir_plan_link.from_profile(profile)
+    elif body.gross_income > 0:
+        answers.ir = ir_plan_link.from_income(body.gross_income, meta=ir_rules.load(date.today().year))
+    return answers
 
 
 def _plan_market(horizon_years: int) -> dict:
@@ -561,7 +616,7 @@ def _fii_metrics(symbols: list[str]) -> list[dict]:
 @router.post("/plan")
 def action_plan_run(body: ActionPlanIn) -> dict:
     market = _plan_market(body.horizon_years)
-    answers, positions = action_plan.Answers(**body.model_dump(exclude={"ai", "ai_providers"})), importer.latest_positions()
+    answers, positions = _plan_answers(body), importer.latest_positions()
     if unknown := set(body.ai_providers) - set(PROVIDERS):
         raise HTTPException(400, f"IA desconhecida: {', '.join(sorted(unknown))}")
     out = action_plan.build(answers, market, positions)
@@ -685,7 +740,7 @@ def action_plan_explain(body: ActionPlanIn) -> dict:
     from analyzer.llm.providers import provider_for
 
     market = _plan_market(body.horizon_years)
-    out = action_plan.build(action_plan.Answers(**body.model_dump(exclude={"ai", "ai_providers"})), market, [])
+    out = action_plan.build(_plan_answers(body), market, [])
     data, news = _plan_context(body, out, market)
     news_text = "\n".join(f"- {n['title']}: {n['summary'][:300]}" for n in news)
     prompt = f"<dados>\n{json.dumps(data, ensure_ascii=False, default=str)}\n</dados>\n<noticias>\n{news_text}\n</noticias>"
@@ -745,7 +800,7 @@ async def ir_calculate(file: UploadFile) -> dict:
     """Calcula em memória: o arquivo de negociações não é gravado."""
     content = await file.read()
     try:
-        trades = ir_bolsa.read_trades(content, file.filename or "")
+        trades = await asyncio.to_thread(ir_bolsa.read_trades, content, file.filename or "")
     except Exception as exc:
         raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
     return await asyncio.to_thread(ir_bolsa.calculate, trades, _kinds(set(trades["symbol"])))
@@ -780,12 +835,14 @@ async def portfolio_import(file: UploadFile) -> dict:
     content = await file.read()
     name = (file.filename or "").lower()
     try:
-        rows = importer.parse_b3_xlsx(content) if name.endswith((".xlsx", ".xls")) else importer.parse_csv(content)
+        parse = importer.parse_b3_xlsx if name.endswith((".xlsx", ".xls")) else importer.parse_csv
+        rows = await asyncio.to_thread(parse, content)
     except Exception as exc:
         raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
     if not rows:
         raise HTTPException(400, "nenhuma posição encontrada no arquivo")
-    return {"import_id": importer.save(rows), "positions": len(rows)}
+    # fora do laço de eventos: ler a planilha e gravar no banco não pode travar as outras telas
+    return {"import_id": await asyncio.to_thread(importer.save, rows), "positions": len(rows)}
 
 
 class SnapshotIn(BaseModel):
@@ -845,13 +902,13 @@ async def purchases_import(file: UploadFile) -> dict:
     """Só as compras da nota de negociação da B3 (XLSX) ou de um CSV date,symbol,side,qty,price[,fees]."""
     content = await file.read()
     try:
-        rows = purchases.parse_b3(content, file.filename or "", app_config()["market"]["watchlist"],
-                                  action_plan.FII_KIND)
+        rows = await asyncio.to_thread(purchases.parse_b3, content, file.filename or "",
+                                       app_config()["market"]["watchlist"], action_plan.FII_KIND)
     except Exception as exc:
         raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
     if not rows:
         raise HTTPException(400, "nenhuma compra encontrada no arquivo")
-    return {"found": len(rows), "added": purchases.add(rows, source="b3")}
+    return {"found": len(rows), "added": await asyncio.to_thread(purchases.add, rows, source="b3")}
 
 
 @router.get("/purchases/summary")
