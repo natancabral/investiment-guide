@@ -22,6 +22,11 @@
   a { color: #7a4fd6; }
   pre { max-height: 150px; overflow: auto; background: #8881; padding: 8px; border-radius: 8px; white-space: pre-wrap; font-size: 11px; }
   fieldset { border: 0; padding: 0; margin: 0; }
+  details > summary { cursor: pointer; margin-top: 18px; font-weight: 600; }
+  .step { display: flex; gap: 10px; padding: 5px 0; }
+  .step .mark { width: 1.2em; text-align: center; }
+  .step .detail { opacity: .75; }
+  .step.waiting { color: #b07800; }
 </style>
 </head>
 <body>
@@ -29,25 +34,35 @@
   <div class="muted">Tudo roda no seu computador. Não há login.</div>
   <p id="error" class="bad" role="alert"></p>
 
+  <section id="auto" hidden>
+    <h2>Preparando tudo para você</h2>
+    <p class="muted">Pode deixar esta janela aberta: o app instala o que falta e abre sozinho.
+      Se algo precisar de você, aparece aqui com o que fazer.</p>
+    <div id="steps"></div>
+    <button id="retry" hidden>Tentar de novo</button>
+    <p class="muted">A IA local é instalada depois, em segundo plano, com o app já aberto. Sem ela tudo funciona,
+      menos resumos e análise de notícias. Quem preferir uma IA na nuvem salva a chave em Ajustes → IA.</p>
+  </section>
+
+  <details id="advanced">
+  <summary>Configurações avançadas (opcional)</summary>
   <div class="notice" id="aiNotice">
-    <strong>Aviso: nenhuma IA configurada. O app instala e abre, mas não vai funcionar direito sem uma IA
-      (resumos, análise de notícias, vídeos e o plano com IA ficam de fora).</strong>
-    <p>Opção 1 (grátis, roda no seu computador): instale o Ollama em
-      <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com/download</a>. O botão Instalar abaixo também tenta instalar por você.</p>
-    <p>Opção 2 (na nuvem, pago por uso): salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.
-      Dá para configurar depois, na aba IA das Configurações.</p>
+    <strong>Nenhuma IA configurada ainda.</strong> O app funciona sem IA; só resumos, análise de notícias, vídeos e o
+    plano com IA ficam de fora até ela existir.
+    <p>Grátis, no seu computador: o Ollama é instalado sozinho em segundo plano quando o app abre.</p>
+    <p>Na nuvem, pago por uso: salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.</p>
   </div>
 
   <section>
-    <h2>1. Programas necessários</h2>
+    <h2>1. Programas</h2>
     <div id="prereqs">Verificando…</div>
-    <p id="wingetTerms" class="muted" hidden>Instalar usa o winget e aceita os termos de cada programa.</p>
+    <p id="wingetTerms" class="muted" hidden>A instalação usa o winget e aceita os termos de cada programa.</p>
     <button id="refresh">Verificar</button>
   </section>
 
   <section>
-    <h2>2. Instalar banco, Python, bibliotecas e modelo de IA</h2>
-    <button id="install" disabled>Instalar</button> <span id="installed" class="ok"></span>
+    <h2>2. Banco, Python e bibliotecas</h2>
+    <button id="install" disabled>Reinstalar</button> <span id="installed" class="ok"></span>
     <pre id="log" hidden></pre>
   </section>
 
@@ -93,6 +108,7 @@
   <section>
     <button id="open" class="needs-install" disabled>Abrir o Investiment Guide</button>
   </section>
+  </details>
   <script src="setup.js"></script>
 </body>
 </html>

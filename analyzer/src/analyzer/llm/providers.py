@@ -241,6 +241,25 @@ class FallbackProvider:
         return self._first(lambda p: p.write(system, prompt))
 
 
+CLOUD_KEYS = {"claude": "ANTHROPIC_API_KEY", **{name: key for name, (_, key) in COMPATIBLE.items()}}
+
+
+def configured(name: str) -> bool:
+    """Sem rede: o Ollama com o modelo baixado, ou a IA na nuvem com a chave salva."""
+    if name == "ollama":
+        try:
+            return OllamaProvider().available()
+        except Exception:
+            return False
+    return bool(secret(CLOUD_KEYS.get(name, "")))
+
+
+def any_configured(task: str) -> bool:
+    """Há alguma IA para a tarefa? Sem nenhuma, os jobs esperam em vez de gastar tentativas."""
+    priority = llm_priority()
+    return any(configured(n) for n in (priority.get(task) or priority["digest"]))
+
+
 def provider_for(task: str) -> FallbackProvider:
     """task: news | digest | plan | video_long (vídeos longos usam a fila do resumo)"""
     priority = llm_priority()

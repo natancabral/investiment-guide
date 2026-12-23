@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api, brl, num, type Signal } from "../api";
 import ChartAnalysis from "../components/ChartAnalysis";
 import PriceChart from "../components/PriceChart";
@@ -31,7 +32,8 @@ export default function Crypto() {
         <div className="card">
           <p><Zone zone={cur.zone} score={cur.score} /> {cur.explanation}</p>
           <div className="row"><label className="f">Aporte padrão mensal (R$)<input type="number" min={0} value={base} onChange={(e) => setBase(+e.target.value)} /></label>
-            <div><div className="k muted">Pela regra da plataforma neste mês</div><div className="v">{brl(base * MULT[cur.zone])} <span className="muted">({num(MULT[cur.zone], 1)}× o padrão)</span></div></div></div>
+            <div><div className="k muted">Pela regra da plataforma neste mês</div><div className="v">{brl(base * MULT[cur.zone])} <span className="muted">({num(MULT[cur.zone], 1)}× o padrão)</span></div></div>
+            <Link className="btn" to={`/cripto/recorrente?novo=1&par=${symbol.slice(0, 3)}&base=${base}`}>Automatizar este aporte</Link></div>
           {cur.backtest && <p className="muted">Backtest de {cur.backtest.meses} meses: custo médio {cur.backtest.melhora_custo_medio >= 0 ? "melhorou" : "piorou"} {num(Math.abs(cur.backtest.melhora_custo_medio) * 100, 1)}% frente ao DCA fixo. Se a regra não ajuda no histórico, o aporte fixo é a alternativa mais simples.</p>}
         </div>
       ) : <p className="muted">Sem sinal para {symbol} ainda.</p>}

@@ -13,7 +13,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from analyzer.config import analysis_interval_minutes, app_config, collect_interval_minutes
-from analyzer.jobs import collect_all, cycle, job_digest
+from analyzer.jobs import collect_all, cycle, job_dca, job_digest
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,9 @@ class Scheduler:
         self.sched.add_job(cycle, IntervalTrigger(minutes=self.interval), id="cycle", **extra)
         self.sched.add_job(job_digest, CronTrigger.from_crontab(app_config()["schedule"]["digest_cron"],
                                                                 timezone="America/Sao_Paulo"), id="digest")
+        # compras recorrentes: separado do ciclo para não esperar notícias e IA
+        self.sched.add_job(job_dca, IntervalTrigger(minutes=5), id="dca",
+                           next_run_time=now + timedelta(seconds=30))
         self.sched.add_job(self._watch_interval, IntervalTrigger(minutes=1), id="watch")
         self.sched.start()
         log.info("agendador iniciado: ciclo a cada %s min", self.interval)

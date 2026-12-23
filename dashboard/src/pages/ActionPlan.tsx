@@ -14,6 +14,7 @@ import ExportMenu from "../components/ExportMenu";
 import PlanHistory, { type PlanRun } from "../components/PlanHistory";
 import { useChartColors } from "../theme";
 import Download from "../components/Download";
+import { EvaluateButton } from "../components/EvaluateModal";
 
 interface Hist { since: string; until: string; nominal: number; real: number; volatility: number; max_drop: number; worst_12m: number; best_12m: number; window_years: number; p10: number; p50: number; p90: number }
 interface Plan {
@@ -349,7 +350,7 @@ export default function ActionPlan() {
         {!!p.fii_valuation?.length && <>
           <h3>Os FIIs da lista estão caros ou baratos?</h3>
           <table><thead><tr><th>FII</th><th>Preço</th><th>DY 12 meses</th><th>P/VP</th><th>Preço-teto Bazin (6%)</th><th>Prêmio sobre a referência</th></tr></thead>
-            <tbody>{p.fii_valuation.map((f) => <tr key={f.symbol}><td><b>{f.symbol}</b> <AlertButton body={{ symbol: f.symbol, kind: "fii", rule: "bazin", threshold: 0.06 }} /><div className="muted small">{f.kind}{f.month ? ` · informe ${br(f.month)}` : ""}</div></td>
+            <tbody>{p.fii_valuation.map((f) => <tr key={f.symbol}><td><b>{f.symbol}</b><EvaluateButton symbol={f.symbol} /> <AlertButton body={{ symbol: f.symbol, kind: "fii", rule: "bazin", threshold: 0.06 }} /><div className="muted small">{f.kind}{f.month ? ` · informe ${br(f.month)}` : ""}</div></td>
               <td className="num">{brl(f.price, 2)}{f.price_date && <div className="muted small">fechamento {br(f.price_date)}</div>}</td><td className="num">{pct(f.dy_12m, 1)}</td>
               <td className={`num ${f.pvp != null && f.pvp > 1.1 ? "negativo" : ""}`}>{f.pvp != null ? num(f.pvp, 2) : "—"}</td>
               <td className={`num ${f.margin_to_ceiling < 0 ? "negativo" : ""}`}>{brl(f.bazin_ceiling, 2)}</td>

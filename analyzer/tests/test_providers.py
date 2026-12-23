@@ -54,3 +54,21 @@ def test_plan_queue_follows_digest_until_chosen(monkeypatch):
     assert config.llm_priority()["plan"] == ["ollama"]
     assert providers.provider_for("plan").names == ["ollama"]
     assert providers.provider_for("video_long").names == ["claude", "ollama"]
+
+
+def test_without_any_ai_nothing_is_configured(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "SECRETS_FILE", tmp_path / "secrets.json")
+    for key in providers.CLOUD_KEYS.values():
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(providers.OllamaProvider, "available", lambda self: False)
+    assert not providers.any_configured("news")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "teste")
+    assert providers.configured("openrouter")
+
+
+def test_enrich_waits_without_ai(monkeypatch):
+    from analyzer.nlp import pipeline
+
+    monkeypatch.setattr(pipeline, "any_configured", lambda task: False)
+    monkeypatch.setattr(pipeline.db, "fetch_all", lambda *a, **k: (_ for _ in ()).throw(AssertionError("não deve ler a fila")))
+    assert pipeline.enrich_pending() == 0

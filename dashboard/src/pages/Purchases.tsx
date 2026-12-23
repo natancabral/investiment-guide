@@ -5,6 +5,7 @@ import { api, brl, num, pct, post } from "../api";
 import MoneyInput from "../components/MoneyInput";
 import { SkTable } from "../components/Skeleton";
 import { Busy } from "../components/Download";
+import { EvaluateButton } from "../components/EvaluateModal";
 
 const CLASSES: Record<string, string> = {
   reserva: "Reserva", selic: "Tesouro Selic", ipca: "Tesouro IPCA+", pre: "Prefixado", acoes: "Ações Brasil",
@@ -84,11 +85,11 @@ export default function Purchases() {
       <h3>Preço médio por ativo</h3>
       {summary.isLoading ? <SkTable cols={5} rows={3} /> : !summary.data?.positions.length ? <p className="muted">Nenhuma compra registrada.</p> :
         <table><thead><tr><th>Ativo</th><th>Classe</th><th>Quantidade</th><th>Preço médio</th><th>Investido</th><th>Compras</th></tr></thead>
-          <tbody>{summary.data.positions.map((p: any) => <tr key={p.symbol}><td><b>{p.symbol}</b></td><td>{CLASSES[p.asset_class] ?? p.asset_class}</td><td className="num">{num(p.quantity, p.quantity % 1 ? 2 : 0)}</td><td className="num">{brl(p.average_price, 2)}</td><td className="num">{brl(p.cost, 2)}</td><td className="muted small">{p.count}× · última {p.last.split("-").reverse().join("/")}</td></tr>)}</tbody></table>}
+          <tbody>{summary.data.positions.map((p: any) => <tr key={p.symbol}><td><b>{p.symbol}</b><EvaluateButton symbol={p.symbol} /></td><td>{CLASSES[p.asset_class] ?? p.asset_class}</td><td className="num">{num(p.quantity, p.quantity % 1 ? 2 : 0)}</td><td className="num">{brl(p.average_price, 2)}</td><td className="num">{brl(p.cost, 2)}</td><td className="muted small">{p.count}× · última {p.last.split("-").reverse().join("/")}</td></tr>)}</tbody></table>}
 
       <details><summary>Todas as compras ({list.data?.length ?? 0})</summary>
         <table><thead><tr><th>Data</th><th>Ativo</th><th>Qtd.</th><th>Preço</th><th>Taxas</th><th>Origem</th><th /></tr></thead>
-          <tbody>{(list.data ?? []).map((p) => <tr key={p.id}><td>{p.date.split("-").reverse().join("/")}</td><td>{p.symbol}{p.note && <div className="muted small">{p.note}</div>}</td><td className="num">{num(p.quantity, p.quantity % 1 ? 2 : 0)}</td><td className="num">{brl(p.price, 2)}</td><td className="num">{brl(p.fees, 2)}</td><td className="muted">{p.source === "b3" ? "nota B3" : "manual"}</td>
+          <tbody>{(list.data ?? []).map((p) => <tr key={p.id}><td>{p.date.split("-").reverse().join("/")}</td><td>{p.symbol}<EvaluateButton symbol={p.symbol} />{p.note && <div className="muted small">{p.note}</div>}</td><td className="num">{num(p.quantity, p.quantity % 1 ? 2 : 0)}</td><td className="num">{brl(p.price, 2)}</td><td className="num">{brl(p.fees, 2)}</td><td className="muted">{p.source === "b3" ? "nota B3" : "manual"}</td>
             <td><button className="link" onClick={() => remove.mutate(p.id)} aria-label={`Apagar compra de ${p.symbol}`}>apagar</button></td></tr>)}</tbody></table></details>
 
       <h3>Alertas de preço-teto</h3>
@@ -96,7 +97,7 @@ export default function Purchases() {
       {!alerts.data?.length ? <p className="muted">Nenhum alerta. Ao salvar o plano do mês, os FIIs da lista ganham alerta de Bazin (6%) e o IPCA+ ganha alerta de juro real.</p> :
         <table><thead><tr><th>Ativo</th><th>Critério</th><th>Valor</th><th>Hoje</th><th>Ativo?</th><th /></tr></thead>
           <tbody>{alerts.data.map((a) => { const r = RULES[a.rule]; return (
-            <tr key={a.id}><td><b>{a.symbol}</b></td><td>{r?.label ?? a.rule}</td>
+            <tr key={a.id}><td><b>{a.symbol}</b><EvaluateButton symbol={a.symbol} /></td><td>{r?.label ?? a.rule}</td>
               <td><input type="number" step={r?.unit === "x" ? 0.01 : 0.1} style={{ width: 90 }} defaultValue={r?.unit === "pct" ? +(a.threshold * 100).toFixed(2) : a.threshold}
                 onBlur={(e) => { const t = r?.unit === "pct" ? +e.target.value / 100 : +e.target.value; if (t !== a.threshold) saveAlert.mutate({ symbol: a.symbol, kind: a.kind, rule: a.rule, threshold: t, active: a.active }); }} />{r?.unit === "pct" ? " %" : ""}</td>
               <td className={a.last_state ? "positivo" : "muted"}>{a.last_value != null ? `${fmt(r?.unit ?? "pct", a.last_value)} ${a.last_state ? "✓ atende" : "· ainda não"}` : "não conferido"}</td>

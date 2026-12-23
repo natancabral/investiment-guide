@@ -301,7 +301,7 @@ const CHAPTERS: Chapter[] = [
         <li><b>Acelerando:</b> 25% ou mais, se a renda permite e você tem um objetivo claro.</li>
         <li>Toda vez que a renda subir, aumente o percentual investido antes de aumentar os gastos.</li>
       </ul>
-      <p>Com o tempo, os juros compostos fazem o trabalho pesado: o que conta é <b>constância e prazo</b>, não acertar o melhor investimento. Simule em <Link to="/projecao">Projeção 2046</Link> e, quando estiver pronto para investir, siga para <Link to="/aprender">Para iniciantes</Link>.</p>
+      <p>Com o tempo, os juros compostos fazem o trabalho pesado: o que conta é <b>constância e prazo</b>, não acertar o melhor investimento. Simule em <Link to="/projecao">Projeção</Link> e, quando estiver pronto para investir, siga para <Link to="/aprender">Para iniciantes</Link>.</p>
     </>),
   },
   {

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key><string>dev.investguide.analyzer</string>
-    <key>WorkingDirectory</key><string>/Users/natancabraldev/Development/projects/investiment-guide/analyzer</string>
+    <key>WorkingDirectory</key><string>__REPO__/analyzer</string>
     <key>ProgramArguments</key>
     <array>
         <string>/opt/homebrew/bin/uv</string>
@@ -15,7 +15,7 @@
     <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
-    <key>StandardOutPath</key><string>/Users/natancabraldev/Development/projects/investiment-guide/logs/analyzer.out.log</string>
-    <key>StandardErrorPath</key><string>/Users/natancabraldev/Development/projects/investiment-guide/logs/analyzer.err.log</string>
+    <key>StandardOutPath</key><string>__REPO__/logs/analyzer.out.log</string>
+    <key>StandardErrorPath</key><string>__REPO__/logs/analyzer.err.log</string>
 </dict>
 </plist>

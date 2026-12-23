@@ -16,7 +16,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -42,6 +42,7 @@ from analyzer.config import (
     stored_secrets,
 )
 from analyzer.crypto.market import fear_greed_latest
+from analyzer.dca.api import router as dca_router
 from analyzer.ir import plan_link as ir_plan_link
 from analyzer.ir import rules as ir_rules
 from analyzer.ir import store as ir_store
@@ -58,7 +59,8 @@ from analyzer.planner import fixed_income as fi_compare
 from analyzer.planner import history as plan_history
 from analyzer.planner import rules as plan_rules
 from analyzer.planner.retirement_mc import DEFAULT_ALLOCATION
-from analyzer.portfolio import importer, purchases
+from analyzer.portfolio import importer, ledger_service, purchases
+from analyzer.portfolio import ledger as ledger_rules
 from analyzer.signals import chart_view
 from analyzer.signals.service import latest_signals
 
@@ -90,6 +92,7 @@ def create_app(with_scheduler: bool = True, run_now: bool = True) -> FastAPI:
     app.middleware("http")(_trace_request)
     app.include_router(router)
     app.include_router(ir_router)
+    app.include_router(dca_router)
     if dashboard := os.getenv("DASHBOARD_DIR"):
         _serve_dashboard(app, Path(dashboard).resolve())
     return app
@@ -108,6 +111,7 @@ def _serve_dashboard(app: FastAPI, root: Path) -> None:
 
 # o próprio /api/trace e o SSE (conexão longa) ficariam só fazendo barulho
 _UNTRACED = ("/api/trace", "/api/events")
+_SECRET_BODIES = ("/api/secrets", "/api/exchange-accounts")
 
 
 async def _trace_request(request: Request, call_next):
@@ -117,8 +121,8 @@ async def _trace_request(request: Request, call_next):
     started = monotonic()
     body = await request.body()
     detail: dict = {"request_headers": trace.redact_headers(request.headers)}
-    # PUT /secrets carrega as chaves: o corpo nunca entra no trace
-    detail["request_body"] = ("<oculto: chaves>" if path == "/api/secrets" and body
+    # rotas que recebem chaves (IA, corretora): o corpo nunca entra no trace
+    detail["request_body"] = ("<oculto: chaves>" if path.startswith(_SECRET_BODIES) and body
                               else trace.body_text(body, request.headers.get("content-type")))
     full = trace.redact_url(str(request.url.path) + (f"?{request.url.query}" if request.url.query else ""))
     try:
@@ -240,8 +244,9 @@ def fixed_income_options(amount: float = Query(..., gt=0), cls: str = "selic",
                          horizon_years: int = Query(10, ge=1, le=30), daily: bool = False,
                          per_group: int = Query(6, ge=1, le=200), unusual: bool = False) -> dict:
     """Para o modal do Plano de Ação: o que dá para comprar com esse valor, por tipo, e o lucro líquido no prazo."""
-    path, spread = _fi_path()
-    rows = fi_compare.offer_rows(fi_offers.offers(), path, spread)
+    cache = _fi_rows()
+    path = cache["path"]
+    rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in cache["rows"]]
     bonds = fi_compare.tesouro_rows(tesouro.latest(), path, plan_rules.value("custodia_tesouro"))
     out = fi_compare.options(rows, bonds, amount, cls, horizon_years * 365, per_group=per_group, daily=daily,
                              include_unusual=unusual)
@@ -250,35 +255,81 @@ def fixed_income_options(amount: float = Query(..., gt=0), cls: str = "selic",
             "disclaimer": DISCLAIMER}
 
 
+_fi_path_cache: dict = {"at": 0.0, "data": None}
+_fi_rows_cache: dict = {"key": None, "rows": [], "distributors": [], "issuers": []}
+
+
+def _fi_path_cached() -> tuple[list[tuple[float, float]], float]:
+    """O caminho de juros muda no máximo uma vez por dia; recalcular a cada página pesava sem mudar nada."""
+    if monotonic() - _fi_path_cache["at"] > 600 or _fi_path_cache["data"] is None:
+        _fi_path_cache.update(at=monotonic(), data=_fi_path())
+    return _fi_path_cache["data"]
+
+
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+
+
+def _fi_rows() -> dict:
+    """Ofertas com o rendimento já calculado, refeitas só quando a coleta ou o caminho de juros mudam."""
+    path, spread = _fi_path_cached()
+    sig = db.fetch_one("SELECT count(*) AS n, max(collected_at) AS at FROM fixed_income_offers") or {}
+    key = (sig.get("n"), sig.get("at"), tuple(map(tuple, path)), spread)
+    if _fi_rows_cache["key"] != key:
+        rows = fi_compare.offer_rows(fi_offers.offers(), path, spread)
+        for r in rows:
+            r["_text"] = _plain(f"{r['product']} {r['issuer']} {r['distributor']}")
+            r["_issuer"] = _plain(r["issuer"])
+        _fi_rows_cache.update(
+            key=key, rows=rows,
+            distributors=sorted({r["distributor"] for r in rows}, key=fi_offers.name_key),
+            issuers=sorted({r["issuer"] for r in rows}, key=fi_offers.name_key))
+    return {**_fi_rows_cache, "path": path, "spread": spread}
+
+
 @router.get("/fixed-income")
 def fixed_income_offers(product: str = "", indexer: str = "", daily: bool = False, max_minimum: float | None = None,
-                        term: str = "", distributor: str = "", issuer: str = "", sort: str = "real", unusual: bool = False,
-                        limit: int = Query(300, ge=1, le=2000)) -> dict:
-    """Ofertas de CDB/RDB/LCI/LCA do Open Finance e títulos do Tesouro, com o rendimento líquido até o vencimento."""
-    path, spread = _fi_path()
-    rows = all_rows = fi_compare.offer_rows(fi_offers.offers(), path, spread)
-    distributors = sorted({r["distributor"] for r in rows}, key=fi_offers.name_key)
-    issuers = sorted({r["issuer"] for r in rows}, key=fi_offers.name_key)
-    q = issuer.strip().lower()
-    rows = [r for r in rows if (not product or r["product"] == product) and (not indexer or r["indexer"] == indexer)
+                        term: str = "", distributor: str = "", issuer: str = "", q: str = "", exclude: str = "",
+                        sort: str = "real", unusual: bool = False, limit: int = Query(100, ge=1, le=500),
+                        offset: int = Query(0, ge=0)) -> dict:
+    """Ofertas de CDB/RDB/LCI/LCA do Open Finance e títulos do Tesouro, com o rendimento líquido até o vencimento.
+
+    `q` busca em título, emissor e onde comprar (sem acento, todas as palavras); `exclude` some com emissores.
+    O que não muda entre páginas (Tesouro, fontes, listas dos filtros) só vem com `offset=0`.
+    """
+    cache = _fi_rows()
+    all_rows, path, spread = cache["rows"], cache["path"], cache["spread"]
+    words = _plain(q).split()
+    iq = _plain(issuer.strip())
+    # "Excluir emissor": termos separados por vírgula; some a oferta cujo emissor tem uma palavra começando por um
+    # deles ("pan" tira o Banco Pan, mas não a "Companhia Hipotecária").
+    terms = [re.escape(t) for t in (_plain(x).strip() for x in exclude.split(",")) if t]
+    skip = re.compile(r"\b(?:" + "|".join(terms) + ")") if terms else None
+    rows = [r for r in all_rows if (not product or r["product"] == product) and (not indexer or r["indexer"] == indexer)
             and (not daily or r["daily"]) and (max_minimum is None or (r["minimum_amount"] or 0) <= max_minimum)
             and (not term or r["term_bucket"] == term) and (not distributor or r["distributor"] == distributor)
-            and (not q or q in r["issuer"].lower()) and (unusual or not r["unusual"])]
+            and (not iq or iq in r["_issuer"]) and all(w in r["_text"] for w in words)
+            and not (skip and skip.search(r["_issuer"])) and (unusual or not r["unusual"])]
     key = {"real": "real_annual", "net": "net_annual"}.get(sort, "real_annual")
-    rows.sort(key=lambda r: r[key], reverse=True)
-    return {
-        "offers": rows[:limit],
+    page = sorted(rows, key=lambda r: r[key], reverse=True)[offset:offset + limit]
+    out = {
+        "offers": [{k: v for k, v in r.items() if not k.startswith("_")} for r in page],
+        "offset": offset,
         "total": len(rows),
         "hidden_unusual": 0 if unusual else sum(1 for r in all_rows if r["unusual"]),
-        "tesouro": fi_compare.tesouro_rows(tesouro.latest(), path, plan_rules.value("custodia_tesouro")),
-        "distributors": distributors,
-        "issuers": issuers,
-        "sources": fi_offers.sources(),
-        "path": [{"year": date.today().year + 1 + i, "ipca": p[0], "selic": p[1]} for i, p in enumerate(path[:8])],
-        "cdi_spread": spread,
-        "letters_exempt": date.today() < tax.CUTOFF_2027,
-        "disclaimer": DISCLAIMER,
     }
+    if offset == 0:
+        out.update({
+            "tesouro": fi_compare.tesouro_rows(tesouro.latest(), path, plan_rules.value("custodia_tesouro")),
+            "distributors": cache["distributors"],
+            "issuers": cache["issuers"],
+            "sources": fi_offers.sources(),
+            "path": [{"year": date.today().year + 1 + i, "ipca": p[0], "selic": p[1]} for i, p in enumerate(path[:8])],
+            "cdi_spread": spread,
+            "letters_exempt": date.today() < tax.CUTOFF_2027,
+            "disclaimer": DISCLAIMER,
+        })
+    return out
 
 
 @router.get("/tesouro/history")
@@ -843,6 +894,116 @@ async def portfolio_import(file: UploadFile) -> dict:
         raise HTTPException(400, "nenhuma posição encontrada no arquivo")
     # fora do laço de eventos: ler a planilha e gravar no banco não pode travar as outras telas
     return {"import_id": await asyncio.to_thread(importer.save, rows), "positions": len(rows)}
+
+
+# ---------- livro de movimentações (Carteira) ----------
+
+def _kinds_safe(symbols: set[str]) -> dict[str, str | None]:
+    try:
+        return _kinds(symbols)
+    except Exception as exc:  # sem COTAHIST, a classe sai pelo código (ledger.asset_class)
+        log.warning("classes do COTAHIST indisponíveis: %s", exc)
+        return {}
+
+
+def _ledger_quotes(only: list[str] | None = None) -> None:
+    try:
+        ledger_service.update_quotes(only)
+    except Exception:
+        log.warning("cotações do livro falharam", exc_info=True)
+
+
+@router.get("/portfolio/summary")
+def portfolio_summary() -> dict:
+    return ledger_service.summary(app_config().get("portfolio_target", {}), importer.latest_positions())
+
+
+@router.get("/portfolio/history")
+def portfolio_history() -> dict:
+    rows = ledger_service.rows()
+    syms = sorted({r["symbol"] for r in rows})
+    return ledger_rules.equity_series(rows, ledger_service.closes(syms))
+
+
+@router.get("/ledger")
+def ledger_list() -> list[dict]:
+    return [{**r, "date": r["date"].isoformat(), "created_at": r["created_at"].isoformat()}
+            for r in reversed(ledger_service.rows())]
+
+
+class LedgerIn(BaseModel):
+    date: Day
+    symbol: str = Field(min_length=4, max_length=12)
+    kind: Literal["compra", "venda", "bonificacao", "desdobramento", "grupamento"]
+    quantity: float = Field(gt=0)
+    price: float = Field(0, ge=0)
+    fees: float = Field(0, ge=0)
+    broker: str | None = Field(None, max_length=80)
+
+
+@router.post("/ledger")
+def ledger_add(body: LedgerIn, background: BackgroundTasks) -> dict:
+    symbol = ledger_rules.ticker_of(body.symbol)
+    if not symbol:
+        raise HTTPException(400, "código de negociação inválido (ex.: PETR4, HGLG11, BOVA11)")
+    if body.kind in ("compra", "venda") and not body.price:
+        raise HTTPException(400, "informe o preço")
+    if body.kind in ("desdobramento", "grupamento") and body.quantity <= 1:
+        raise HTTPException(400, "o fator precisa ser maior que 1 (ex.: 2 para 1 virou 2)")
+    mov = {**body.model_dump(), "symbol": symbol, "source": "manual", "origin": "lançamento manual",
+           "broker": (body.broker or "").strip().upper() or None}
+    added = ledger_service.insert(ledger_service._with_class([mov], _kinds_safe))
+    background.add_task(_ledger_quotes, [symbol])
+    return {"added": added}
+
+
+@router.delete("/ledger/{ledger_id}")
+def ledger_delete(ledger_id: int) -> dict:
+    ledger_service.delete(ledger_id)
+    return {"ok": True}
+
+
+@router.delete("/ledger")
+def ledger_clear() -> dict:
+    ledger_service.clear()
+    return {"ok": True}
+
+
+@router.post("/ledger/import")
+async def ledger_import(file: UploadFile, background: BackgroundTasks) -> dict:
+    """Extrato de Negociação ou de Movimentação da Área do Investidor B3 (.xlsx ou .csv)."""
+    content = await file.read()
+    try:
+        result = await asyncio.to_thread(ledger_service.import_statement, content, _kinds_safe)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        log.warning("extrato não importado", exc_info=True)
+        raise HTTPException(400, f"arquivo não reconhecido: {exc}") from exc
+    background.add_task(_ledger_quotes)
+    return result
+
+
+@router.post("/ledger/quotes")
+async def ledger_quotes() -> dict:
+    return {"rows": await asyncio.to_thread(ledger_service.update_quotes)}
+
+
+@router.get("/ledger/income")
+def ledger_income() -> list[dict]:
+    return ledger_service.income_rows()
+
+
+@router.get("/ticker-strip")
+def ticker_strip() -> dict:
+    """Faixa do topo: Selic, dólar, Ibovespa e os papéis da carteira com a variação do dia."""
+    latest = macro.latest()
+    syms = [p["symbol"] for p in ledger_rules.positions(ledger_service.rows())["positions"] if p["quantity"] > 0]
+    prices = ledger_service.last_prices(syms[:20])
+    return {"selic": (latest.get("selic_meta") or {}).get("value"),
+            "markets": [m for m in (_last_two(s) for s in ("IBOV", "USDBRL")) if m],
+            "assets": [{"symbol": s, "close": prices[s][1], "change": prices[s][1] / prices[s][2] - 1 if prices[s][2] else 0}
+                       for s in syms[:20] if s in prices]}
 
 
 class SnapshotIn(BaseModel):

@@ -11,6 +11,28 @@ import sys
 from pathlib import Path
 
 
+def _exit_with_parent() -> None:
+    """Usado pelo app de desktop: ele deixa um pipe aberto no stdin deste processo. Quando o app termina, de
+    qualquer jeito (fechado, Ctrl+C, travou, foi morto), o sistema fecha o pipe e o servidor se encerra junto.
+    Sem isso, cada abertura deixava um servidor órfão coletando em segundo plano."""
+    import signal
+    import threading
+    import time
+
+    def watch() -> None:
+        try:
+            while sys.stdin.buffer.read(1024):
+                pass
+        except (OSError, ValueError):
+            pass
+        logging.getLogger(__name__).info("o app fechou: encerrando o servidor")
+        signal.raise_signal(signal.SIGTERM)  # o uvicorn para o agendador e fecha as conexões
+        time.sleep(15)
+        os._exit(0)  # não parou a tempo
+
+    threading.Thread(target=watch, name="exit-with-parent", daemon=True).start()
+
+
 def _port_in_use(port: int) -> bool:
     with socket.socket() as s:
         s.settimeout(1)
@@ -72,6 +94,8 @@ def main() -> None:
     i.add_argument("file", type=Path)
 
     sub.add_parser("migrate", help="aplica as migrações pendentes de db/migrations (o serve já faz isso)")
+    d = sub.add_parser("db-import", help="copia todos os dados de outro banco para o DATABASE_URL (saída em JSON)")
+    d.add_argument("--from", dest="source", required=True, help="URL do banco de origem")
     sub.add_parser("check", help="testa as APIs externas e imprime JSON")
     m = sub.add_parser("mail", help="contas de e-mail (usado pelo app; saída em JSON)")
     m.add_argument("action", choices=["list", "add-gmail", "add-outlook", "remove", "test"])
@@ -84,6 +108,12 @@ def main() -> None:
 
         applied = migrate()
         print("aplicadas: " + ", ".join(applied) if applied else "banco já está em dia")
+    elif args.cmd == "db-import":
+        from analyzer.config import database_url
+        from analyzer.db_import import copy_all
+
+        copied = copy_all(args.source, database_url())
+        print(json.dumps({"ok": True, "tables": len(copied), "rows": sum(copied.values())}))
     elif args.cmd == "check":
         from analyzer.checks import run_checks
 
@@ -98,6 +128,8 @@ def main() -> None:
         if _port_in_use(args.port):  # falha antes de ligar o agendador, sem deixar processo meio vivo
             raise SystemExit(f"A porta {args.port} já está em uso: o analyzer já está rodando. "
                              "Para parar: make stop")
+        if os.getenv("INVEST_EXIT_WITH_PARENT") == "1":
+            _exit_with_parent()
         uvicorn.run(create_app(with_scheduler=not args.no_scheduler, run_now=not args.no_run_now),
                     host="127.0.0.1", port=args.port)
     elif args.cmd == "run":

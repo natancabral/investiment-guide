@@ -24,14 +24,15 @@ def test_parse_mime():
 
 
 def test_long_secret_is_split_for_windows(monkeypatch):
+    from analyzer import vault as cofre
     from analyzer.mail import accounts
 
     vault = {}
-    monkeypatch.setattr(accounts.keyring, "set_password", lambda s, k, v: vault.__setitem__(k, v))
-    monkeypatch.setattr(accounts.keyring, "get_password", lambda s, k: vault.get(k))
-    monkeypatch.setattr(accounts.keyring, "delete_password", lambda s, k: vault.pop(k, None))
+    monkeypatch.setattr(cofre.keyring, "set_password", lambda s, k, v: vault.__setitem__(k, v))
+    monkeypatch.setattr(cofre.keyring, "get_password", lambda s, k: vault.get(k))
+    monkeypatch.setattr(cofre.keyring, "delete_password", lambda s, k: vault.pop(k, None))
     accounts._store("outlook:a@b.com", "x" * 2500)
-    assert max(len(v) for v in vault.values()) <= accounts.CHUNK
+    assert max(len(v) for v in vault.values()) <= cofre.CHUNK
     assert accounts._load("outlook:a@b.com") == "x" * 2500
     accounts._store("outlook:a@b.com", "curto")
     assert vault == {"outlook:a@b.com": "curto"}

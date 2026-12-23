@@ -30,6 +30,23 @@ function PriceAlerts() {
   );
 }
 
+const DCA_STATUS: Record<string, string> = { sem_saldo: "sem saldo", bloqueada: "bloqueada", erro: "erro", enviada: "aguardando confirmação" };
+
+/** Compras recorrentes que não aconteceram nos últimos 7 dias (sem saldo, bloqueio, erro). */
+function DcaProblems() {
+  const { data } = useQuery({ queryKey: ["dca-problems"], queryFn: () => api<{ id: number; symbol: string; status: string; message: string | null; scheduled_for: string; mode: string }[]>("/dca/problems"), refetchInterval: 300_000 });
+  const real = data?.filter((e) => e.mode === "real") ?? [];
+  if (!real.length) return null;
+  return (
+    <div className="alert" role="status">
+      <span className="alert-icon" aria-hidden="true">₿</span>
+      <div><b>Compra recorrente com problema ({real.length})</b>
+        <ul>{real.slice(0, 4).map((e) => <li key={e.id}>{e.symbol} em {new Date(e.scheduled_for).toLocaleString("pt-BR")}: {DCA_STATUS[e.status] ?? e.status}{e.message ? ` (${e.message})` : ""}</li>)}</ul></div>
+      <Link className="btn" to="/cripto/recorrente">Ver compras recorrentes</Link>
+    </div>
+  );
+}
+
 function BeginnerAlert() {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(BEGINNER_KEY) === "1"; } catch { return false; } });
   if (hidden) return null;
@@ -80,6 +97,7 @@ export default function Overview() {
         <button onClick={() => run.mutate()} disabled={run.isPending || busy}>{run.isPending ? "Iniciando…" : busy ? <><span className="spin" aria-hidden="true" /> Atualizando…</> : "Atualizar agora"}</button>
       </div>
       <PriceAlerts />
+      <DcaProblems />
       <BeginnerAlert />
       <div className="chips">
         {data.markets.map((x: any) => (

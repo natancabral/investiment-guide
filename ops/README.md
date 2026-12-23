@@ -1,9 +1,9 @@
 # Rodar sozinho com launchd (macOS)
 
-Estes arquivos **não foram instalados**. Para ligar, depois de `make up`:
+Estes arquivos **não foram instalados**. Para ligar, depois de `make up`, rode na raiz do projeto (o `sed` troca `__REPO__` pelo caminho da pasta):
 
 ```bash
-cp ops/dev.investguide.analyzer.plist ~/Library/LaunchAgents/
+sed "s#__REPO__#$PWD#g" ops/dev.investguide.analyzer.plist > ~/Library/LaunchAgents/dev.investguide.analyzer.plist
 launchctl load ~/Library/LaunchAgents/dev.investguide.analyzer.plist
 ```
 

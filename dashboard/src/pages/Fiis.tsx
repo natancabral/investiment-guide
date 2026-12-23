@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, brl, num, pct } from "../api";
 import { SkTable } from "../components/Skeleton";
+import { EvaluateButton } from "../components/EvaluateModal";
 
 export default function Fiis() {
   const [tipo, setTipo] = useState("");
@@ -26,7 +27,7 @@ export default function Fiis() {
           <thead><tr><th>Fundo</th><th>Tipo</th><th>Nota</th><th>Preço</th><th>P/VP</th><th>DY 12m</th><th>Volume/dia</th><th>Alertas</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.ticker}>
-              <td><b>{r.ticker}</b></td><td>{r.tipo}</td>
+              <td><b>{r.ticker}</b><EvaluateButton symbol={r.ticker} /></td><td>{r.tipo}</td>
               <td className={r.nota > 0 ? "positivo" : r.nota < 0 ? "negativo" : "neutro"}>{r.nota != null ? num(r.nota) : "sem histórico"}</td>
               <td>{brl(r.preco, 2)}</td><td>{num(r.pvp)}</td><td>{r.dy_12m != null ? pct(r.dy_12m) : "—"}</td>
               <td>{num(r.volume_dia / 1e6, 1)} mi</td><td className="muted">{r.alertas.join("; ")}</td>

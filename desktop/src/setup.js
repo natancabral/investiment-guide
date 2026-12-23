@@ -34,16 +34,10 @@ async function refresh() {
   $("prereqs").replaceChildren(...state.prereqs.map((p) => {
     const line = el("div", "", "line");
     const mark = p.ready ? "✓" : p.optional ? "–" : "✗";
-    line.append(el("span", `${mark} ${p.label}${p.optional && !p.ready ? (state.hasCloudAi ? " (opcional: você salvou uma chave de IA)" : " (opcional, mas sem IA o app não funciona direito)") : ""}`,
+    line.append(el("span", `${mark} ${p.label}${p.optional && !p.ready ? " (opcional)" : ""}`,
       p.ready ? "ok" : p.optional ? "muted" : "bad"));
-    if (!p.ready) {
-      const button = el("button", p.installed ? "Iniciar" : "Instalar");
-      button.onclick = async () => {
-        const r = await act(button, () => window.invest.fix(p.id));
-        if (r.ok) await refresh();
-      };
-      line.append(button);
-    }
+    // nada de botão: o que falta é instalado sozinho, aqui na primeira abertura ou em segundo plano depois
+    if (!p.ready && p.optional) line.append(el("span", "instala sozinho em segundo plano", "muted"));
     return line;
   }));
   $("install").disabled = installing || !state.prereqs.every((p) => p.ready || p.optional);
@@ -108,4 +102,47 @@ $("outlook").onclick = async () => {
   await accounts();
 };
 $("open").onclick = () => act($("open"), () => window.invest.open());
-refresh();
+
+// ---------------------------------------------------------------- primeira abertura, sem cliques
+
+const STEPS = [["uv", "Instalador do Python (uv)"], ["deno", "Áudio de vídeos (opcional)"],
+  ["install", "Banco de dados, Python e bibliotecas"], ["open", "Abrir o Investiment Guide"]];
+const MARKS = { ok: "✓", working: "…", waiting: "!", skipped: "–", error: "✗" };
+
+function drawSteps(states) {
+  $("steps").replaceChildren(...STEPS.map(([id, label]) => {
+    const st = states[id] ?? { state: "pending" };
+    const line = el("div", "", `step ${st.state}`);
+    line.append(el("span", MARKS[st.state] ?? "·", "mark"), el("span", label),
+      el("span", st.detail ?? "", "detail"));
+    return line;
+  }));
+}
+
+let states = {};
+window.invest.onProgress((msg) => { states[msg.id] = msg; drawSteps(states); });
+
+async function autoSetup() {
+  states = {};
+  drawSteps(states);
+  $("retry").hidden = true;
+  $("error").textContent = "";
+  const r = await window.invest.auto();
+  if (!r.ok) {
+    const current = STEPS.find(([id]) => states[id]?.state === "working");
+    if (current) states[current[0]] = { state: "error", detail: "" };
+    drawSteps(states);
+    $("error").textContent = r.error;
+    $("retry").hidden = false;
+  }
+}
+$("retry").onclick = autoSetup;
+
+(async () => {
+  await refresh();
+  const { value: state } = await window.invest.state();
+  // Configuração aberta pelo menu, com o app já instalado: mostra só as opções
+  if (state?.installed) return void ($("advanced").open = true);
+  $("auto").hidden = false;
+  autoSetup();
+})();

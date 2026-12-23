@@ -6,7 +6,7 @@ import logging
 
 from analyzer import db
 from analyzer.config import sources_config
-from analyzer.llm.providers import provider_for
+from analyzer.llm.providers import any_configured, provider_for
 from analyzer.market.http import get
 from analyzer.media import transcript, video
 from analyzer.nlp import finbert
@@ -62,6 +62,9 @@ def _body(article: dict) -> str | None:
 
 
 def enrich_pending(limit: int = 40) -> int:
+    if not any_configured("news"):
+        log.info("sem IA configurada: notícias ficam na fila até haver uma")
+        return 0
     articles = db.fetch_all("""
         SELECT a.id, a.kind, a.title, a.summary, a.content, a.url, a.published_at, s.name AS source, s.preferred
         FROM articles a JOIN sources s ON s.slug = a.source_slug

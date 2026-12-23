@@ -35,6 +35,11 @@ def job_market() -> None:
             run.add(tesouro.update_tesouro())
         has_history = db.fetch_one("SELECT count(*) AS n FROM quotes WHERE source = 'yfinance'")["n"] > 1000
         run.add(b3.update_quotes("1mo" if has_history else "5y"))
+        try:  # papéis da carteira (livro de movimentações) que não estão na watchlist
+            from analyzer.portfolio import ledger_service
+            run.add(ledger_service.update_quotes())
+        except Exception:
+            log.warning("cotações da carteira falharam", exc_info=True)
         try:
             run.add(b3.validate_with_b3())
         except Exception:  # B3 fora do ar não derruba o resto do job
@@ -139,6 +144,11 @@ def job_institution_suggestions(min_days: float = 30, manual: bool = False) -> N
 
 def job_digest() -> None:
     """Roda 4x ao dia (digest_cron). O e-mail sai só no primeiro resumo do dia, para não lotar a caixa."""
+    from analyzer.llm.providers import any_configured
+
+    if not any_configured("digest"):
+        log.info("sem IA configurada: o resumo diário fica para quando houver uma")
+        return
     with db.track("digest") as run:
         run.add(digest.generate())
     today = db.fetch_one(
@@ -173,7 +183,17 @@ def cycle() -> None:
             log.exception("job %s falhou", job.__name__)
 
 
-JOBS = {"collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
+def job_dca() -> None:
+    """Compras recorrentes vencidas. Só grava em runs quando algum plano rodou (o job passa a cada 5 min)."""
+    from analyzer.dca import engine as dca
+
+    if not db.fetch_one("SELECT 1 FROM dca_plans WHERE active AND next_run_at <= now() LIMIT 1"):
+        return
+    with db.track("dca") as run:
+        run.add(dca.tick())
+
+
+JOBS = {"dca": job_dca, "collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
         "digest": job_digest, "alerts": job_alerts, "fees": lambda: job_fees(0), "fixed_income": lambda: job_fixed_income(0),
         "plan_rules": lambda: job_plan_rules(force=True), "ir_rules": lambda: job_ir_rules(force=True), "mei_occupations": job_mei_occupations,
         "institution_suggestions": lambda: job_institution_suggestions(0, manual=True), "cycle": cycle}

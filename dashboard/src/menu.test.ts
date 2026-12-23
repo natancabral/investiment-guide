@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeEntry, crumbs, type Entry } from "./menu";
+import { activeEntry, locate, SECTIONS, type Entry } from "./menu";
 
 const IR: Entry[] = [["/irpf", "Simulação"], ["/irpf?aba=regras", "Regras"], ["/ir", "IR da bolsa"]];
 
@@ -15,16 +15,20 @@ describe("activeEntry", () => {
   });
 });
 
-describe("crumbs", () => {
-  it("mostra o menu e a página, respeitando a aba", () => {
-    expect(crumbs("/cripto", "")).toEqual(["Mercado", "Cripto"]);
-    expect(crumbs("/habitos", "")).toEqual(["Aprender", "Dinheiro no dia a dia"]);
-    expect(crumbs("/irpf", "?aba=regras")).toEqual(["IR", "Regras e fontes oficiais"]);
-    expect(crumbs("/irpf", "")).toEqual(["IR", "Simplificada x completa e PGBL"]);
+describe("locate", () => {
+  it("acha a seção e a aba, respeitando a query", () => {
+    expect(locate("/cripto", "")?.section.label).toBe("Mercado");
+    expect(locate("/irpf", "?aba=regras")?.tab).toBe("/irpf?aba=regras");
+    expect(locate("/cripto/recorrente", "")?.section.id).toBe("planejar");
+    expect(locate("/carteira/proventos", "")).toMatchObject({ section: { id: "carteira" }, tab: "/carteira/proventos" });
   });
-  it("põe páginas soltas sob o Início e não mostra nada no Início nem nas Configurações", () => {
-    expect(crumbs("/carteira", "")).toEqual(["Início", "Carteira"]);
-    expect(crumbs("/", "")).toBeNull();
-    expect(crumbs("/config", "?aba=ia")).toBeNull();
+  it("o Início só vale na raiz e as Ajustes ficam fora das seções", () => {
+    expect(locate("/", "")?.section.id).toBe("inicio");
+    expect(locate("/carteira", "")?.section.id).toBe("carteira");
+    expect(locate("/config", "?aba=ia")).toBeNull();
+  });
+  it("cada página aparece em uma seção só", () => {
+    const all = SECTIONS.flatMap((s) => s.tabs.map(([to]) => to));
+    expect(new Set(all).size).toBe(all.length);
   });
 });

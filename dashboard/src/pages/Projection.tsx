@@ -10,6 +10,7 @@ export default function Projection() {
   const c = useChartColors();
   const def = useQuery({ queryKey: ["projection-default"], queryFn: () => api<any>("/projection/default") });
   const [f, setF] = useState<any>(null);
+  const [yearDraft, setYearDraft] = useState<string | null>(null);
   useEffect(() => { if (def.data && !f) setF({ inss_monthly: 0, end_age: 95, allocation: { cdi: 0.6, ibov: 0.25, sp500_brl: 0.15 }, ...def.data.input }); }, [def.data, f]);
   const res = useQuery({ queryKey: ["projection", f], enabled: !!f, queryFn: () => post<any>("/projection", f), placeholderData: keepPreviousData });
   if (!f) return (
@@ -21,10 +22,17 @@ export default function Projection() {
   const r = res.data?.result;
   const set = (k: string, v: number) => setF({ ...f, [k]: v });
   const setStep = (i: number, v: number) => setF({ ...f, steps: f.steps.map((s: any, j: number) => (j === i ? { ...s, monthly: v } : s)) });
+  const startYear = Math.min(...f.steps.map((s: any) => +String(s.start).slice(0, 4)));
+  const endYear = startYear + Math.round(f.months / 12) - 1;
+  const setEndYear = (txt: string) => {
+    setYearDraft(txt);
+    const y = +txt;
+    if (Number.isInteger(y) && y >= startYear && y < startYear + 50) set("months", (y - startYear + 1) * 12);
+  };
   const chart = r ? r.years.map((y: number, i: number) => ({ ano: y, ...Object.fromEntries(r.scenarios.map((s: any, j: number) => [`r${j}`, s.path[i]])) })) : [];
   return (
     <>
-      <h2>Projeção 2046</h2>
+      <h2>Projeção até {endYear}</h2>
       <p className="sub">Valores de hoje (acima da inflação). O líquido desconta 10% sobre o PGBL e 15% sobre o ganho nominal do resto. Retorno real constante é uma simplificação: o mercado oscila.</p>
       <div className="row">
         <label className="f">Patrimônio inicial<MoneyInput value={f.initial} onChange={(v) => set("initial", v || 0)} /></label>
@@ -32,6 +40,7 @@ export default function Projection() {
         <label className="f">PGBL por mês<MoneyInput value={f.pgbl_monthly} onChange={(v) => set("pgbl_monthly", v || 0)} /></label>
         <label className="f">Restituição anual reinvestida<MoneyInput value={f.restitution} onChange={(v) => set("restitution", v || 0)} /></label>
         <label className="f">Gasto mensal<MoneyInput value={f.monthly_expense} onChange={(v) => set("monthly_expense", v || 0)} /></label>
+        <label className="f">Ano da aposentadoria<input type="number" min={startYear} max={startYear + 49} value={yearDraft ?? endYear} onChange={(e) => setEndYear(e.target.value)} onBlur={() => setYearDraft(null)} /></label>
         <label className="f">Idade hoje<input type="number" value={f.age_now} onChange={(e) => set("age_now", +e.target.value)} /></label>
         <label className="f">Idade do INSS<input type="number" value={f.inss_age} onChange={(e) => set("inss_age", +e.target.value)} /></label>
         <label className="f">INSS esperado/mês<MoneyInput value={f.inss_monthly ?? 0} onChange={(v) => set("inss_monthly", v || 0)} /></label>

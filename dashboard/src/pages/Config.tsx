@@ -8,6 +8,7 @@ import YoutubeList from "../components/YoutubeList";
 import Backup from "../components/Backup";
 import Ai from "./Ai";
 import Email from "./Email";
+import Exchanges from "../components/Exchanges";
 import { SkTable } from "../components/Skeleton";
 
 function Data() {
@@ -54,6 +55,7 @@ const TABS: Tab[] = [
   { id: "dados", label: "Dados e coleta", icon: "⏱", what: "De quanto em quanto tempo o app busca cotações e notícias, e o token da brapi para a B3.", Panel: Data },
   { id: "email", label: "E-mail", icon: "✉", what: "Quais remetentes ler, notas de corretagem para importar na carteira e envio do resumo diário.", Panel: Email },
   { id: "ia", label: "IA", icon: "✦", what: "Qual IA escreve os resumos e analisa as notícias: local (Ollama) ou na nuvem, com as chaves.", Panel: Ai },
+  { id: "corretoras", label: "Corretoras", icon: "₿", what: "Chaves de API da Binance e do Mercado Bitcoin para a compra recorrente de cripto (só leitura e trade, sem saque).", Panel: Exchanges },
   { id: "youtube", label: "Canais e vídeos", icon: "▶", what: "Canais do YouTube acompanhados e os vídeos transcritos para a análise.", Panel: YoutubeList },
   { id: "backup", label: "Backup", icon: "⇅", what: "Exportar e importar todos os dados (JSON ou SQL): transcrições, análises, regras, taxas, compras e configurações.", Panel: Backup },
   { id: "execucoes", label: "Execuções", icon: "↻", what: "Histórico dos jobs: o que rodou, quando, quantos itens e se deu erro.", Panel: Runs },

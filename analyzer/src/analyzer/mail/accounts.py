@@ -6,13 +6,13 @@ import json
 import time
 
 import httpx
-import keyring
 
 from analyzer import db
 from analyzer.config import env
+from analyzer.vault import forget as _forget
+from analyzer.vault import load as _load
+from analyzer.vault import store as _store
 
-SERVICE = "investment-guide"
-CHUNK = 1000  # o Credential Manager do Windows recusa segredos com mais de ~1280 caracteres
 SCOPES = "offline_access User.Read Mail.Read Mail.Send"
 MS = "https://login.microsoftonline.com/common/oauth2/v2.0"
 
@@ -25,35 +25,6 @@ def list_accounts() -> list[dict]:
 def _save(accounts: list[dict]) -> None:
     db.execute("INSERT INTO settings (key, value, updated_at) VALUES ('email_accounts', %s, now()) "
                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (db.json(accounts),))
-
-
-def _store(key: str, value: str) -> None:
-    _forget(key)
-    if len(value) <= CHUNK:
-        keyring.set_password(SERVICE, key, value)
-        return
-    parts = [value[i:i + CHUNK] for i in range(0, len(value), CHUNK)]
-    for n, part in enumerate(parts):
-        keyring.set_password(SERVICE, f"{key}#{n}", part)
-    keyring.set_password(SERVICE, key, f"partes:{len(parts)}")
-
-
-def _part_names(key: str, head: str | None) -> list[str]:
-    return [f"{key}#{n}" for n in range(int(head[7:]))] if head and head.startswith("partes:") else []
-
-
-def _load(key: str) -> str | None:
-    head = keyring.get_password(SERVICE, key)
-    names = _part_names(key, head)
-    return "".join(keyring.get_password(SERVICE, n) or "" for n in names) if names else head
-
-
-def _forget(key: str) -> None:
-    for name in [*_part_names(key, keyring.get_password(SERVICE, key)), key]:
-        try:
-            keyring.delete_password(SERVICE, name)
-        except keyring.errors.PasswordDeleteError:
-            pass
 
 
 def add(provider: str, address: str, secret: str) -> None:

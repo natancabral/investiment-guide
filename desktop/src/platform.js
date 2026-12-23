@@ -24,45 +24,59 @@ const venvExecutable = (venv, name, platform = process.platform) =>
   platform === "win32" ? path.join(venv, "Scripts", `${name}.exe`) : path.join(venv, "bin", name);
 
 const PACKAGES = {
-  docker: { brew: ["--cask", "docker-desktop"], winget: "Docker.DockerDesktop" },
   uv: { brew: ["uv"], winget: "astral-sh.uv" },
   deno: { brew: ["deno"], winget: "DenoLand.Deno" },
   ollama: { brew: ["--cask", "ollama-app"], winget: "Ollama.Ollama" },
 };
 
-/** Instaladores oficiais que gravam só na pasta do usuário (sem sudo), para macOS sem Homebrew e Linux. */
-const SCRIPTS = {
-  uv: "curl -LsSf https://astral.sh/uv/install.sh | sh",
-  deno: "curl -fsSL https://deno.land/install.sh | sh -s -- -y",
-};
+const UV_SCRIPT = "https://astral.sh/uv/install.sh";
 const OLLAMA_MAC_ZIP = 'mkdir -p "$HOME/Applications" && curl -fsSL -o "$TMPDIR/ollama.zip" '
   + 'https://ollama.com/download/Ollama-darwin.zip && ditto -xk "$TMPDIR/ollama.zip" "$HOME/Applications" '
   + '&& rm -f "$TMPDIR/ollama.zip"';
+// instalador do Windows (Inno Setup) em modo silencioso, só para o usuário: para quando não há winget
+const OLLAMA_WIN = "$f = Join-Path $env:TEMP 'OllamaSetup.exe'; "
+  + "Invoke-WebRequest -UseBasicParsing https://ollama.com/download/OllamaSetup.exe -OutFile $f; "
+  + "Start-Process $f -ArgumentList '/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES' -Wait; Remove-Item $f";
+const DENO_TARGET = { darwin: { arm64: "aarch64-apple-darwin", x64: "x86_64-apple-darwin" },
+  linux: { arm64: "aarch64-unknown-linux-gnu", x64: "x86_64-unknown-linux-gnu" },
+  win32: { arm64: "x86_64-pc-windows-msvc", x64: "x86_64-pc-windows-msvc" } };  // Windows ARM roda o x64
 
-/** Comando que instala o requisito, ou null quando a pessoa precisa instalar (veja manualSteps). */
-function installCommand(id, platform = process.platform, { brew = false } = {}) {
-  if (platform === "win32")
-    return ["winget", ["install", "--id", PACKAGES[id].winget, "--exact", "--accept-package-agreements", "--accept-source-agreements"]];
-  if (platform === "darwin" && brew) return ["brew", ["install", ...PACKAGES[id].brew]];
-  if (platform === "darwin" && id === "ollama") return ["sh", ["-c", OLLAMA_MAC_ZIP]];
-  if (SCRIPTS[id]) return ["sh", ["-c", SCRIPTS[id]]];
-  return null;
+const release = (repo, file) => `https://github.com/${repo}/releases/latest/download/${file}`;
+const FETCH_PY = () => require("node:fs").readFileSync(path.join(__dirname, "fetch.py"), "utf8");
+
+/** Baixa e extrai com o Python do uv (instalado antes de tudo): não depende de unzip, zstd nem de senha. */
+const fetchTo = (url, dest) => ["uv", ["run", "--no-project", "--python", "3.14", "python", "-c", FETCH_PY(), url, dest]];
+
+/** Comandos que instalam o requisito, em ordem de preferência: se um falhar, o app tenta o próximo.
+ * Todos gravam só na pasta do usuário ou usam o gerenciador do sistema que dispensa senha (Homebrew, winget). */
+function installCommands(id, platform = process.platform, { brew = false, arch = process.arch, home = os.homedir() } = {}) {
+  const out = [];
+  if (platform === "win32") out.push(["winget", ["install", "--id", PACKAGES[id].winget, "--exact", "--silent",
+    "--accept-package-agreements", "--accept-source-agreements"]]);
+  if (platform === "darwin" && brew) out.push(["brew", ["install", ...PACKAGES[id].brew]]);
+  const join = platform === "win32" ? path.win32.join : path.posix.join;
+  if (id === "uv") {
+    if (platform === "win32") out.push(["powershell", ["-NoProfile", "-ExecutionPolicy", "ByPass", "-Command",
+      "irm https://astral.sh/uv/install.ps1 | iex"]]);
+    else out.push(["sh", ["-c", `(curl -LsSf ${UV_SCRIPT} || wget -qO- ${UV_SCRIPT}) | sh`]]);
+  }
+  if (id === "deno") {
+    const target = (DENO_TARGET[platform] ?? {})[arch === "arm64" ? "arm64" : "x64"];
+    if (target) out.push(fetchTo(release("denoland/deno", `deno-${target}.zip`), join(home, ".deno", "bin")));
+  }
+  if (id === "ollama") {
+    if (platform === "win32") out.push(["powershell", ["-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", OLLAMA_WIN]]);
+    if (platform === "darwin") out.push(["sh", ["-c", OLLAMA_MAC_ZIP]]);
+    // Linux: o pacote oficial vai para ~/.local (bin/ollama e lib/ollama), sem o script que pede sudo
+    if (platform === "linux") out.push(fetchTo(release("ollama/ollama", `ollama-linux-${arch === "arm64" ? "arm64" : "amd64"}.tar.zst`),
+      join(home, ".local")));
+  }
+  return out;
 }
 
-/** O que dizer quando não dá para instalar por aqui. */
-function manualSteps(id, platform = process.platform) {
-  if (platform === "linux" && id === "docker")
-    return "No Linux o Docker pede senha de administrador. Num terminal, rode: "
-      + "curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker $USER — depois saia e entre de novo na sessão.";
-  if (platform === "linux" && id === "ollama")
-    return "No Linux o Ollama pede senha de administrador. Num terminal, rode: curl -fsSL https://ollama.com/install.sh | sh";
-  if (platform === "linux" && id === "deno")
-    return "O instalador do Deno precisa do unzip (Ubuntu/Debian: sudo apt install unzip; Fedora: sudo dnf install unzip).";
-  if (platform === "darwin" && id === "docker")
-    return "Baixe o Docker Desktop na página que abri e arraste para Aplicativos (ou instale o Homebrew em brew.sh e clique em Instalar de novo).";
-  if (platform === "win32")
-    return "Se o winget não existir, atualize o \"Instalador de Aplicativo\" na Microsoft Store, ou instale pela página que abri.";
-  return "Instale pela página que abri e clique em Verificar.";
+/** O que dizer quando nenhum comando funcionou (sem internet, antivírus bloqueando…). */
+function manualSteps() {
+  return "Não consegui instalar sozinho. Confira a internet ou instale pela página que abri; o app continua quando ele aparecer.";
 }
 
 /** Como abrir o Docker ou o Ollama já instalados. `detached` = processo que continua rodando. */
@@ -108,4 +122,4 @@ function browserCandidates(platform = process.platform, env = process.env, home 
     "/snap/bin/chromium", "/usr/bin/brave-browser"];
 }
 
-module.exports = { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, stopCommand, browserCandidates };
+module.exports = { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates };

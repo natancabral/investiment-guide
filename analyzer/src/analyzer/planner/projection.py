@@ -103,7 +103,7 @@ def decumulate(balance: float, monthly_withdrawal: float, real_annual: float, mo
 
 @dataclass
 class Plan:
-    """Caso completo usado pelo dashboard (tela Projeção 2046)."""
+    """Caso completo usado pelo dashboard (tela Projeção)."""
 
     initial: float
     steps: list[Step]

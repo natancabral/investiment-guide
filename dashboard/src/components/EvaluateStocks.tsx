@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { brl, post } from "../api";
 
 interface Result {
@@ -9,9 +9,12 @@ interface Result {
 
 const COLOR: Record<string, string> = { "vale estudar": "positivo", "com ressalvas": "running", "não passa nos critérios": "negativo" };
 
-export default function EvaluateStocks() {
-  const [text, setText] = useState("");
+/** `initial`: já abre avaliando esses códigos (o modal do botão "avaliar" nas tabelas). */
+export default function EvaluateStocks({ initial = "" }: { initial?: string }) {
+  const [text, setText] = useState(initial);
   const run = useMutation({ mutationFn: (symbols: string) => post<Result[]>("/evaluate", { symbols }) });
+  const started = useRef(false); // o StrictMode roda o efeito duas vezes em dev: avalia uma só
+  useEffect(() => { if (initial && !started.current) { started.current = true; run.mutate(initial); } }, [initial, run]);
   const submit = (e: FormEvent) => { e.preventDefault(); run.mutate(text); };
   return (
     <>

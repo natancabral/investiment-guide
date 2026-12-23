@@ -5,6 +5,7 @@ Só leitura. Nenhuma chave de API, nenhuma ordem.
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 
@@ -14,6 +15,8 @@ import pandas as pd
 from analyzer import db
 from analyzer.config import app_config
 from analyzer.market.http import get
+
+log = logging.getLogger(__name__)
 
 
 def exchange() -> ccxt.Exchange:
@@ -54,7 +57,32 @@ def update_crypto() -> int:
             "INSERT INTO quotes (symbol, interval, ts, open, high, low, close, volume, source) "
             "VALUES (%s, '1d', %s, %s, %s, %s, %s, %s, 'ccxt') ON CONFLICT (symbol, interval, ts) DO UPDATE SET "
             "close = EXCLUDED.close, high = EXCLUDED.high, low = EXCLUDED.low, volume = EXCLUDED.volume", rows)
+    try:
+        n += update_brl_quotes()
+    except Exception:  # sem par em BRL, a carteira só fica sem o valor atual do cripto
+        log.warning("cotações de cripto em BRL falharam", exc_info=True)
     n += update_fear_greed()
+    return n
+
+
+BRL_PAIRS = {"BTC/BRL": "BTC", "ETH/BRL": "ETH"}  # gravadas com o símbolo do livro (compra recorrente)
+
+
+def update_brl_quotes(days: int = 3000) -> int:
+    """Candles diários em reais, para avaliar o cripto da carteira (ledger) pelas mesmas tabelas das ações."""
+    last = {r["symbol"]: r["d"] for r in db.fetch_all(
+        "SELECT symbol, max(ts) AS d FROM quotes WHERE interval = '1d' AND symbol = ANY(%s) GROUP BY symbol",
+        (list(BRL_PAIRS.values()),))}
+    n = 0
+    for pair, sym in BRL_PAIRS.items():
+        span = max((datetime.now(UTC) - last[sym]).days + 3, 3) if sym in last else days
+        df = ohlcv(pair, min(span, days))
+        rows = [(sym, ts.to_pydatetime().replace(tzinfo=UTC), float(r.open), float(r.high), float(r.low),
+                 float(r.close), float(r.volume)) for ts, r in df.iterrows()]
+        n += db.execute_many(
+            "INSERT INTO quotes (symbol, interval, ts, open, high, low, close, volume, source) "
+            "VALUES (%s, '1d', %s, %s, %s, %s, %s, %s, 'ccxt') ON CONFLICT (symbol, interval, ts) DO UPDATE SET "
+            "close = EXCLUDED.close, high = EXCLUDED.high, low = EXCLUDED.low, volume = EXCLUDED.volume", rows)
     return n
 
 

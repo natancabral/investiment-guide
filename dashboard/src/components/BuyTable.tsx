@@ -1,6 +1,7 @@
 import { brl, num, pct } from "../api";
 import { incomeFor } from "../income";
 import { FIXED_INCOME_CLASSES } from "./FixedIncomeOptions";
+import { EvaluateButton } from "./EvaluateModal";
 
 export interface Item { asset_class: string; name: string; amount: number; price: number | null; quantity: number | null; risk: string; note: string }
 
@@ -71,7 +72,7 @@ export default function BuyTable({ items, onPick }: { items: Item[]; onPick?: (i
           <tr key={i.asset_class + i.name}>
             <td>{onPick && FIXED_INCOME_CLASSES.has(i.asset_class)
               ? <button type="button" className="linklike" onClick={() => onPick(i)} title="Ver CDB, LCI, LCA e Tesouro para esse valor"><b>{i.name}</b> <span className="small">ver opções de compra →</span></button>
-              : <b>{i.name}</b>}{i.note && <div className="muted">{i.note}</div>}</td>
+              : <><b>{i.name}</b><EvaluateButton symbol={i.name} /></>}{i.note && <div className="muted">{i.note}</div>}</td>
             <td style={{ whiteSpace: "nowrap" }}><b>{brl(i.amount)}</b>
               <div className="muted">{i.quantity === null ? "pelo valor" : i.quantity === 0 ? "não compra 1 cota: acumule" : `${num(i.quantity, Number.isInteger(i.quantity) ? 0 : 6)}${i.price ? ` × ${brl(i.price, 2)}` : ""}`}</div></td>
             <td><span className={`pill ${inc.pays ? "positivo" : "neutro"}`}>{inc.pays ? "paga" : "reinveste sozinho"}</span>

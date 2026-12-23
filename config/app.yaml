@@ -50,7 +50,7 @@ portfolio_target:
   exterior: 0.10
   cripto: 0.05
 
-# Seu caso (usado pela tela Projeção 2046 e pelo documento de análise)
+# Seu caso (valores iniciais da tela Projeção e do documento de análise; a tela deixa mudar tudo, inclusive o ano)
 profile:
   age: 40
   retirement_year: 2046

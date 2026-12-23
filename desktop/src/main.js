@@ -6,10 +6,12 @@ const os = require("node:os");
 const path = require("node:path");
 // No Linux a janela só mostra ícone se receber um (macOS e Windows usam o do executável)
 const WINDOW_ICON = process.platform === "linux" ? { icon: path.join(__dirname, "icon.png") } : {};
-const { extraPaths, venvExecutable, installCommand, manualSteps, startCommand, stopCommand, browserCandidates } = require("./platform");
+const { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates } = require("./platform");
+const { LocalPostgres, binDir } = require("./postgres");
 
 let API_PORT = Number(process.env.INVEST_API_PORT || 28418); // trocada por uma livre se estiver ocupada
-const DB_PORT = Number(process.env.INVEST_DB_PORT || 25440);
+let DB_PORT = Number(process.env.INVEST_DB_PORT || 25441); // trocada por uma livre se estiver ocupada
+const LEGACY_DB_PORT = Number(process.env.INVEST_LEGACY_DB_PORT || 25440); // banco antigo, no Docker (só para trazer os dados)
 const PROJECT = process.env.INVEST_PROJECT || "investment-guide-app";
 let API = `http://127.0.0.1:${API_PORT}`;
 const MODEL = "gemma3:4b";
@@ -17,13 +19,16 @@ const SECRET_KEYS = ["BRAPI_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN
 // IAs na nuvem que substituem o Ollama (nome usado pelo analyzer → chave)
 const CLOUD_AI = { claude: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
 
+// pasta de dados separada, para testar uma instalação do zero sem tocar na de verdade
+if (process.env.INVEST_USER_DATA) app.setPath("userData", process.env.INVEST_USER_DATA);
 const WINDOWS = process.platform === "win32";
 process.env.PATH = [process.env.PATH, ...extraPaths()].join(path.delimiter);
 
 let win = null;
+let quitting = false; // fechando: erros de carregamento a partir daqui são esperados e não viram aviso
 let setupWin = null;
 let server = null;
-let databaseStarted = false; // só para o Postgres na saída se o app o subiu nesta sessão
+let databaseStarted = false; // só para o Postgres na saída se ele subiu nesta sessão
 const startedByApp = new Map(); // requisitos que o app abriu (id → processo, ou true se abriu pelo sistema)
 
 const data = (...p) => path.join(app.getPath("userData"), ...p);
@@ -34,6 +39,10 @@ const isInstalled = () => fs.existsSync(installedFlag()) && fs.existsSync(venvBi
 
 /** Copia o código empacotado para uma pasta gravável. Configurações editadas são mantidas. */
 function syncRuntime() {
+  // app instalado: o código só muda com a versão. Recopiar a cada abertura apagava o cache de bytecode do Python
+  const stamp = runtime(".versao");
+  if (app.isPackaged && fs.existsSync(venvBin()) && fs.existsSync(stamp)
+    && fs.readFileSync(stamp, "utf8") === app.getVersion()) return;
   const repo = path.join(__dirname, "../..");
   const src = app.isPackaged ? path.join(process.resourcesPath, "runtime") : repo;
   const dashboard = app.isPackaged ? path.join(src, "dashboard") : path.join(repo, "dashboard/dist");
@@ -47,25 +56,45 @@ function syncRuntime() {
   const shipped = new Set(["institutions.yaml"]);
   for (const file of fs.readdirSync(path.join(src, "config")))
     if (shipped.has(file) || !fs.existsSync(runtime("config", file))) copy(path.join(src, "config", file), runtime("config", file));
+  fs.writeFileSync(stamp, app.getVersion());
 }
 
-function readSecrets() {
+/** Senhas decifradas uma vez ao abrir o app e mantidas em memória: as funções do cofre são assíncronas,
+ * e o ambiente dos processos filhos é montado de forma síncrona. */
+let secrets = {};
+const readSecrets = () => secrets;
+
+async function loadSecrets() {
+  let file;
   try {
-    return JSON.parse(safeStorage.decryptString(fs.readFileSync(data("secrets.bin"))));
+    file = fs.readFileSync(data("secrets.bin"));
   } catch {
-    return {};
+    return;  // ainda não há senhas salvas
+  }
+  try {
+    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(file);
+    secrets = JSON.parse(result);
+    // a chave do cofre mudou: grava de novo com a chave atual
+    if (shouldReEncrypt) await saveSecrets(secrets).catch(() => {});
+  } catch {
+    secrets = {};
   }
 }
 
-function writeSecrets(values) {
-  const next = readSecrets();
+async function saveSecrets(next) {
+  if (!(await safeStorage.isAsyncEncryptionAvailable()))
+    throw new Error("Não há cofre de senhas no sistema. No Linux, instale o gnome-keyring ou o KWallet e reabra o app.");
+  fs.writeFileSync(data("secrets.bin"), await safeStorage.encryptStringAsync(JSON.stringify(next)), { mode: 0o600 });
+  secrets = next;
+}
+
+async function writeSecrets(values) {
+  const next = { ...secrets };
   for (const key of SECRET_KEYS) {
     if (values[key] === null) delete next[key];
     else if (typeof values[key] === "string" && values[key].trim()) next[key] = values[key].trim();
   }
-  if (!safeStorage.isEncryptionAvailable())
-    throw new Error("Não há cofre de senhas no sistema. No Linux, instale o gnome-keyring ou o KWallet e reabra o app.");
-  fs.writeFileSync(data("secrets.bin"), safeStorage.encryptString(JSON.stringify(next)), { mode: 0o600 });
+  await saveSecrets(next);
 }
 
 /** Sem Ollama instalado, a IA padrão passa a ser a primeira com chave salva (a aba IA do dashboard ainda manda). */
@@ -73,7 +102,7 @@ let ollamaMissing = false;
 const cloudProvider = (secrets = readSecrets()) => Object.keys(CLOUD_AI).find((p) => secrets[CLOUD_AI[p]]);
 
 const childEnv = () => ({
-  ...process.env,
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "PYTHONDONTWRITEBYTECODE")),
   ...readSecrets(),
   ...(ollamaMissing && cloudProvider() ? { LLM_PROVIDER: cloudProvider() } : {}),
   DATABASE_URL: `postgresql://invest:invest@127.0.0.1:${DB_PORT}/invest`,
@@ -85,9 +114,9 @@ const childEnv = () => ({
 });
 
 /** Roda um comando sem shell; devolve a saída e repassa cada linha para onLine. */
-function run(cmd, args, { input, onLine, timeout } = {}) {
+function run(cmd, args, { input, onLine, timeout, env } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { env: childEnv(), cwd: fs.existsSync(runtime()) ? runtime() : os.homedir(), timeout });
+    const child = spawn(cmd, args, { env: { ...childEnv(), ...env }, windowsHide: true, cwd: fs.existsSync(runtime()) ? runtime() : os.homedir(), timeout });
     let out = "";
     let err = "";
     const feed = (chunk, isErr) => {
@@ -107,21 +136,16 @@ function run(cmd, args, { input, onLine, timeout } = {}) {
 const works = (cmd, args) => run(cmd, args, { timeout: 20000 }).then(() => true, () => false);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function waitFor(check, seconds, message) {
-  for (let i = 0; i < seconds / 2; i++) {
+async function waitFor(check, seconds, message, everyMs = 2000) {
+  const until = Date.now() + seconds * 1000;
+  while (Date.now() < until) {
     if (await check()) return;
-    await sleep(2000);
+    await sleep(everyMs);
   }
   throw new Error(message);
 }
 
 const PREREQS = {
-  docker: {
-    label: "Docker Desktop",
-    installed: () => works("docker", ["--version"]),
-    ready: () => works("docker", ["info"]),
-    page: "https://www.docker.com/products/docker-desktop/",
-  },
   uv: {
     label: "uv (instala o Python 3.13 e as bibliotecas)",
     installed: () => works("uv", ["--version"]),
@@ -133,12 +157,14 @@ const PREREQS = {
     installed: () => works("deno", ["--version"]),
     ready: () => works("deno", ["--version"]),
     page: "https://docs.deno.com/runtime/getting_started/installation/",
+    optional: true,  // só o áudio de vídeos do YouTube depende dele
   },
   ollama: {
     label: "Ollama (IA local)",
     installed: () => works("ollama", ["--version"]),
     ready: () => works("ollama", ["list"]),
     page: "https://ollama.com/download",
+    optional: true,  // sem IA o app abre; ela é instalada em segundo plano depois (ensureLocalAi)
   },
 };
 
@@ -146,9 +172,7 @@ async function prereqStatus() {
   const out = [];
   for (const [id, p] of Object.entries(PREREQS)) {
     const installed = await p.installed();
-    // a IA não impede a instalação: sem Ollama nem chave, o app abre com um aviso
-    const optional = id === "ollama";
-    out.push({ id, label: p.label, installed, optional, ready: installed && (await p.ready()) });
+    out.push({ id, label: p.label, installed, optional: Boolean(p.optional), ready: installed && (await p.ready()) });
   }
   ollamaMissing = !out.find((p) => p.id === "ollama").installed;
   return out;
@@ -171,22 +195,36 @@ async function startPrereq(id) {
   }
 }
 
-const notResponding = (id) => process.platform === "linux" && id === "docker"
-  ? "O Docker não respondeu. Rode: sudo systemctl start docker. Seu usuário precisa estar no grupo docker (sudo usermod -aG docker $USER, depois saia e entre na sessão)."
-  : `${PREREQS[id].label} não respondeu. Abra o aplicativo, conclua a primeira configuração e tente de novo.`;
+const notResponding = (id) => `${PREREQS[id]?.label ?? id} não respondeu. Abra o aplicativo uma vez e tente de novo.`;
 
-async function fixPrereq(id, log) {
+/** Erro que só a pessoa resolve (sem internet, antivírus bloqueando o instalador…). */
+class NeedsPerson extends Error {}
+
+/** Tenta cada forma de instalar, na ordem (Homebrew/winget, instalador oficial, download direto). */
+async function installPrereq(id, log) {
+  const p = PREREQS[id];
+  const errors = [];
+  for (const [cmd, args] of installCommands(id, process.platform, { brew: await works("brew", ["--version"]) })) {
+    try {
+      await run(cmd, args, { onLine: log });
+      if (await p.installed()) return;
+      errors.push(`${cmd}: instalou, mas o comando ainda não aparece`);
+    } catch (error) {
+      errors.push(`${cmd}: ${error.message.slice(-200)}`);
+    }
+  }
+  throw new Error(errors.join(" | ") || "nenhuma forma de instalar neste sistema");
+}
+
+async function fixPrereq(id, log, { auto = false } = {}) {
   const p = PREREQS[id];
   if (!p) throw new Error("requisito desconhecido");
   if (!(await p.installed())) {
-    const command = installCommand(id, process.platform, { brew: await works("brew", ["--version"]) });
     try {
-      if (!command) throw new Error("precisa ser instalado por você");
-      await run(...command, { onLine: log });
-      if (!(await p.installed())) throw new Error("instalou, mas o comando ainda não aparece");
+      await installPrereq(id, log);
     } catch (error) {
-      await shell.openExternal(p.page);
-      throw new Error(`Não consegui instalar por aqui. ${manualSteps(id)} Depois clique em Verificar. (${error.message.slice(-200)})`);
+      if (!auto || !p.optional) await shell.openExternal(p.page);
+      throw new NeedsPerson(`${manualSteps(id)} (${error.message.slice(-300)})`);
     }
   }
   if (startCommand(id) && !(await p.ready())) {
@@ -195,38 +233,156 @@ async function fixPrereq(id, log) {
   }
 }
 
-const compose = (args, log) => run("docker", ["compose", "-p", PROJECT, "-f", runtime("docker-compose.yml"), ...args], { onLine: log });
+/** Postgres embutido: vem com o app e guarda os dados em <pasta de dados>/pgdata. Nada de Docker. */
+const postgres = new LocalPostgres({
+  bin: binDir({ packaged: app.isPackaged, resourcesPath: process.resourcesPath }),
+  dataDir: data("pgdata"),
+  logFile: data("logs", "postgres.log"),
+});
+let databaseUp = null;
 
-async function startDatabase(log) {
-  if (!(await PREREQS.docker.ready())) {
-    await startPrereq("docker");
-    await waitFor(PREREQS.docker.ready, 120, notResponding("docker"));
+async function startDatabase(log = () => {}) {
+  databaseUp ??= (async () => {
+    const fresh = !postgres.initialised;
+    if (fresh) log("Criando o banco de dados…");
+    if (!(await postgres.runningPort()) && (await portBusy(DB_PORT))) DB_PORT = await freePort();
+    DB_PORT = await postgres.start(DB_PORT);
+    databaseStarted = true;
+    // as migrações rodam no próprio analyzer, na primeira conexão com o banco
+    if (fresh && isInstalled()) {
+      try {
+        await importFromDocker(log);
+      } catch (error) {
+        // banco novo e vazio: apaga para a próxima abertura tentar trazer os dados de novo
+        await postgres.stop().catch(() => {});
+        databaseStarted = false;
+        fs.rmSync(data("pgdata"), { recursive: true, force: true });
+        throw error;
+      }
+    }
+  })();
+  try {
+    await databaseUp;
+  } catch (error) {
+    databaseUp = null;
+    throw error;
   }
-  // as migrações rodam no próprio analyzer, na primeira conexão com o banco
-  await compose(["up", "-d", "--wait", "postgres"], log);
-  databaseStarted = true;
+}
+
+/** Quem já usava o app tinha o banco no Docker: na primeira abertura desta versão, os dados vêm para o banco
+ * embutido. O banco antigo fica intocado no Docker. */
+async function importFromDocker(log) {
+  const volume = `${PROJECT}_pgdata`;
+  if (!(await works("docker", ["--version"]))) return;
+  if (!(await works("docker", ["info"]))) {
+    log("Abrindo o Docker uma última vez para trazer seus dados do banco antigo…");
+    const { cmd, args } = startCommand("docker");
+    await run(cmd, args).catch(() => {});
+    await waitFor(() => works("docker", ["info"]), 180,
+      "Seus dados ainda estão no banco antigo, dentro do Docker, que não abriu. Abra o Docker Desktop e depois o app de novo.");
+  }
+  if (!(await works("docker", ["volume", "inspect", volume]))) return;
+  log("Trazendo seus dados do banco antigo (Docker) para o banco novo…");
+  const legacy = { env: { DB_PORT: String(LEGACY_DB_PORT) }, onLine: log };
+  const compose = (...args) => run("docker", ["compose", "-p", PROJECT, "-f", runtime("docker-compose.yml"), ...args], legacy);
+  await compose("up", "-d", "--wait", "postgres");
+  try {
+    await run(venvBin(), ["db-import", "--from", `postgresql://invest:invest@127.0.0.1:${LEGACY_DB_PORT}/invest`], { onLine: log });
+  } finally {
+    await compose("stop", "-t", "10", "postgres").catch(() => {});
+  }
+  log("Dados trazidos. O Docker não é mais usado pelo app; o banco antigo continua lá, se quiser conferir.");
 }
 
 async function install(log) {
   syncRuntime();
-  log("Subindo o banco de dados…");
-  await startDatabase(log);
   log("Instalando Python 3.13 e bibliotecas (a primeira vez baixa alguns GB)…");
-  await run("uv", ["sync", "--frozen", "--no-dev", "--python", "3.13", "--extra", "ai", "--extra", "browser",
+  // --compile-bytecode: compila as bibliotecas já aqui, e a primeira abertura não espera por isso
+  await run("uv", ["sync", "--frozen", "--no-dev", "--compile-bytecode", "--python", "3.13", "--extra", "ai", "--extra", "browser",
     "--project", runtime("analyzer")], { onLine: log });
+  await startDatabase(log);
   await ensureBrowser(log);
-  if (await PREREQS.ollama.ready()) {
-    log(`Baixando o modelo ${MODEL}…`);
-    let last = 0;
-    await run("ollama", ["pull", MODEL], { onLine: (l) => { if (Date.now() - last > 1000) { last = Date.now(); log(l.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")); } } });
-  } else if (cloudProvider()) {
-    log(`Sem Ollama: a IA vai usar a chave salva (${cloudProvider()}). Dá para trocar na aba IA.`);
-  } else {
-    log("Aviso: nenhuma IA configurada. O app abre, mas resumos, análise de notícias e o plano com IA não vão funcionar direito."
-      + " Instale o Ollama ou salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.");
-  }
+  // a IA não segura a instalação: o modelo local (alguns GB) baixa em segundo plano com o app já aberto
   fs.writeFileSync(installedFlag(), JSON.stringify({ version: app.getVersion(), at: new Date().toISOString() }));
   log("Instalação concluída.");
+}
+
+const REQUIRED = Object.keys(PREREQS).filter((id) => !PREREQS[id].optional);
+
+/** Espera a pessoa resolver algo fora do app, conferindo a cada 3 s. Para se a janela de configuração fechar. */
+async function waitForPerson(check) {
+  while (setupWin) {
+    if (await check().catch(() => false)) return;
+    await sleep(3000);
+  }
+  throw new Error("configuração fechada");
+}
+
+/** Deixa um requisito pronto sem cliques. Quando só a pessoa resolve, abre a página, avisa e segue sozinho depois. */
+async function ensurePrereq(id, log, progress) {
+  const p = PREREQS[id];
+  if (await p.ready()) return progress({ id, state: "ok" });
+  progress({ id, state: "working", detail: (await p.installed()) ? "abrindo…" : "instalando…" });
+  try {
+    await fixPrereq(id, log, { auto: true });
+  } catch (error) {
+    if (p.optional) return progress({ id, state: "skipped", detail: "fica para depois (opcional)" });
+    progress({ id, state: "waiting", detail: error instanceof NeedsPerson ? error.message
+      : `${error.message} Continuo sozinho assim que ele responder.` });
+    await waitForPerson(p.installed);
+    if (startCommand(id) && !(await p.ready())) await startPrereq(id).catch(() => {});
+    await waitForPerson(p.ready);
+  }
+  progress({ id, state: "ok" });
+}
+
+/** Primeira abertura: instala tudo o que falta e abre o app, sem botões. */
+async function autoSetup(log, progress) {
+  for (const id of Object.keys(PREREQS)) {
+    if (id === "ollama") continue;  // vem depois, em segundo plano
+    await ensurePrereq(id, log, progress);
+  }
+  progress({ id: "install", state: "working", detail: "banco, Python e bibliotecas (a primeira vez baixa alguns GB)…" });
+  await install(log);
+  progress({ id: "install", state: "ok" });
+  progress({ id: "open", state: "working", detail: "abrindo…" });
+  await openDashboard();
+}
+
+/** Opcionais em segundo plano, com o app já aberto: o Deno, se faltar, e a IA local (Ollama e o modelo) se não houver
+ * chave de IA na nuvem. Roda a cada abertura até dar certo. Falhar aqui não atrapalha nada: o app segue sem eles. */
+let backgroundRunning = false;
+async function ensureOptional() {
+  if (backgroundRunning) return;
+  backgroundRunning = true;
+  fs.mkdirSync(data("logs"), { recursive: true });
+  const logFile = data("logs", "segundo-plano.log");
+  const log = (line) => fs.appendFileSync(logFile, `${new Date().toISOString()} ${line.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")}\n`);
+  try {
+    if (!(await PREREQS.deno.installed())) {
+      log("Instalando o Deno…");
+      await installPrereq("deno", log).catch((error) => log(`Deno não instalou: ${error.message}`));
+    }
+    if (cloudProvider()) return;
+    if (os.totalmem() < 8 * 1024 ** 3) return log(`Pouca memória (${Math.round(os.totalmem() / 1024 ** 3)} GB) para IA local: use uma chave na nuvem.`);
+    if (!(await PREREQS.ollama.installed())) {
+      log("Instalando o Ollama…");
+      await installPrereq("ollama", log);
+    }
+    if (!(await PREREQS.ollama.ready())) {
+      await startPrereq("ollama");
+      await waitFor(PREREQS.ollama.ready, 120, notResponding("ollama"));
+    }
+    if ((await run("ollama", ["list"])).includes(MODEL)) return;
+    log(`Baixando o modelo ${MODEL}…`);
+    let last = 0;
+    await run("ollama", ["pull", MODEL], { onLine: (l) => { if (Date.now() - last > 5000) { last = Date.now(); log(l); } } });
+    log("IA local pronta.");
+  } catch (error) {
+    log(`IA local não ficou pronta: ${error.message}`);
+  } finally {
+    backgroundRunning = false;
+  }
 }
 
 /** O browser-use lê sites que dependem de JavaScript com um Chrome. Sem nenhum no sistema, baixa um Chromium
@@ -279,8 +435,35 @@ function stopServer() {
   return stopProcess(child);
 }
 
+/** Servidores desta instalação que ficaram rodando sem o app (fechado à força, Ctrl+C no npm start, travou).
+ * Só pega o executável da pasta de dados deste app, com o comando serve. */
+async function orphanServers() {
+  const exe = venvBin();
+  if (WINDOWS) {
+    const ps = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${exe.replace(/'/g, "''")}* serve*' }`
+      + " | ForEach-Object { $_.ProcessId }";
+    const out = await run("powershell", ["-NoProfile", "-Command", ps]).catch(() => "");
+    return out.split(/\s+/).map(Number).filter(Boolean);
+  }
+  const out = await run("ps", ["-Ao", "pid=,args="]).catch(() => "");
+  return out.split("\n").map((l) => l.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean)
+    .filter(([, , args]) => args.includes(exe) && / serve( |$)/.test(args)).map(([, pid]) => Number(pid));
+}
+
+async function stopOrphans() {
+  const mine = server?.pid;
+  const orphans = (await orphanServers()).filter((pid) => pid !== mine);
+  for (const pid of orphans) {
+    if (WINDOWS) spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"]);
+    else try { process.kill(-pid, "SIGTERM"); } catch { try { process.kill(pid, "SIGTERM"); } catch { /* já saiu */ } }
+  }
+  // dá tempo de liberarem a porta de sempre, para não subir mais um numa porta nova
+  if (orphans.length) await waitFor(async () => !(await portBusy(API_PORT)), 16, "").catch(() => {});
+}
+
 async function startServer() {
   await stopServer();
+  await stopOrphans();
   ollamaMissing = !(await PREREQS.ollama.installed());
   if (await portBusy(API_PORT)) {
     // outro programa (ex.: a API de desenvolvimento) já usa a porta: sobe numa livre, sem aviso
@@ -289,8 +472,10 @@ async function startServer() {
   }
   fs.mkdirSync(data("logs"), { recursive: true });
   const logFile = fs.openSync(data("logs", "analyzer.log"), "a");
+  // stdin fica como um pipe aberto: se o app morrer de qualquer jeito, o servidor percebe e se encerra
   const child = spawn(venvBin(), ["serve", "--port", String(API_PORT)],
-    { env: childEnv(), cwd: runtime(), stdio: ["ignore", logFile, logFile], detached: !WINDOWS });
+    { env: { ...childEnv(), INVEST_EXIT_WITH_PARENT: "1" }, cwd: runtime(), stdio: ["pipe", logFile, logFile],
+      detached: !WINDOWS, windowsHide: true });
   fs.closeSync(logFile);
   server = child;
   let exited = false;
@@ -299,7 +484,7 @@ async function startServer() {
   await waitFor(async () => {
     if (exited) throw new Error(`O serviço parou ao subir. Veja ${data("logs", "analyzer.log")}`);
     return fetch(`${API}/api/health`).then((r) => r.ok, () => false);
-  }, 90, "A API não respondeu a tempo.");
+  }, 90, "A API não respondeu a tempo.", 250);
 }
 
 /** Links externos vão para o navegador; a janela não sai do próprio app. */
@@ -340,19 +525,42 @@ function showSetup() {
   setupWin.on("closed", () => { setupWin = null; });
 }
 
+/** Tempo de cada fase da abertura, em logs/abertura.log: mostra onde a espera está. */
+function stopwatch() {
+  const t0 = Date.now();
+  let last = t0;
+  const parts = [];
+  return {
+    lap(name) { const now = Date.now(); parts.push(`${name} ${((now - last) / 1000).toFixed(1)}s`); last = now; },
+    save() {
+      fs.mkdirSync(data("logs"), { recursive: true });
+      fs.appendFileSync(data("logs", "abertura.log"),
+        `${new Date().toISOString()} total ${((Date.now() - t0) / 1000).toFixed(1)}s: ${parts.join(", ")}\n`);
+    },
+  };
+}
+
 async function openDashboard() {
+  const t = stopwatch();
   syncRuntime();
+  t.lap("copiar código");
   await startDatabase();
-  if (await PREREQS.ollama.installed()) PREREQS.ollama.ready().then((ok) => ok || startPrereq("ollama")).catch(() => {});
+  t.lap("banco");
+  PREREQS.ollama.installed().then((ok) => ok && PREREQS.ollama.ready().then((up) => up || startPrereq("ollama"))).catch(() => {});
   await startServer();
+  t.lap("servidor");
   if (!win) {
-    win = new BrowserWindow({ width: 1280, height: 860, title: "Investiment Guide", ...WINDOW_ICON });
+    win = new BrowserWindow({ width: 1280, height: 860, title: "Investiment Guide", show: false, ...WINDOW_ICON });
     lockNavigation(win, API);
     win.on("closed", () => { win = null; });
   }
   await win.loadURL(API);
+  if (quitting || !win || win.isDestroyed()) return;
   win.show();
+  t.lap("página");
+  t.save();
   setupWin?.close();
+  ensureOptional();
 }
 
 /** Ao sair: para o analyzer (API, agendador e o que ele abriu), o Postgres do app e o Ollama, se foi o app que o abriu.
@@ -363,7 +571,7 @@ async function shutdown() {
   await Promise.all([
     limit(stopServer(), 8000),
     limit(stopOllama(), 8000),
-    databaseStarted && limit(compose(["stop", "-t", "10", "postgres"]), 20000),
+    databaseStarted && limit(postgres.stop(), 25000),
   ]);
 }
 
@@ -377,15 +585,19 @@ async function stopOllama() {
 
 async function boot() {
   if (!isInstalled()) return showSetup();
-  const splash = new BrowserWindow({ width: 420, height: 200, frame: false, resizable: false, ...WINDOW_ICON });
+  const splash = new BrowserWindow({ width: 420, height: 300, frame: false, resizable: false, show: false,
+    backgroundColor: "#431193", center: true, ...WINDOW_ICON });
+  splash.once("ready-to-show", () => !splash.isDestroyed() && splash.show());
   splash.loadFile(path.join(__dirname, "splash.html"));
   try {
     await openDashboard();
   } catch (error) {
+    // fechar o app durante a abertura aborta o carregamento (ERR_ABORTED): não é erro, é só sair
+    if (quitting) return;
     showSetup();
     dialog.showErrorBox("Não foi possível abrir", error.message);
   } finally {
-    splash.destroy();
+    if (!splash.isDestroyed()) splash.destroy();
   }
 }
 
@@ -394,7 +606,8 @@ function handle(channel, fn) {
     // só a janela de configuração fala com o processo principal
     if (!setupWin || event.sender !== setupWin.webContents) throw new Error("origem não autorizada");
     try {
-      return { ok: true, value: await fn(arg, (line) => !event.sender.isDestroyed() && event.sender.send("log", line)) };
+      const send = (channel) => (msg) => !event.sender.isDestroyed() && event.sender.send(channel, msg);
+      return { ok: true, value: await fn(arg, send("log"), send("progress")) };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -417,8 +630,8 @@ handle("state", async () => ({
   hasCloudAi: Boolean(cloudProvider()),
   keys: Object.fromEntries(SECRET_KEYS.map((k) => [k, Boolean(readSecrets()[k])])),
 }));
-handle("fix", fixPrereq);
 handle("install", (_, log) => install(log));
+handle("auto", (_, log, progress) => autoSetup(log, progress));
 handle("keys", (values) => writeSecrets(values ?? {}));
 handle("check", async () => {
   if (!isInstalled()) throw new Error("conclua a instalação antes");
@@ -439,7 +652,7 @@ handle("open", openDashboard);
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => (win ?? setupWin)?.focus());
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     lockPermissions();
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: app.name, submenu: [
@@ -450,6 +663,7 @@ else {
       ] },
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));
+    await loadSecrets();
     boot();
     app.on("activate", () => {
       if (win || setupWin) return;
@@ -463,11 +677,11 @@ else {
   });
   // fechar a última janela encerra o app, inclusive no Mac (antes ele seguia no Dock coletando dados)
   app.on("window-all-closed", () => app.quit());
-  let quitting = false;
   app.on("before-quit", (event) => {
+    // o shutdown fecha as janelas, o que pede para sair de novo: segura até banco e servidor pararem
+    event.preventDefault();
     if (quitting) return;
     quitting = true;
-    event.preventDefault();
-    shutdown().finally(() => app.exit(0));
+    shutdown().finally(() => app.exit(0));  // app.exit não passa de novo por aqui
   });
 }
