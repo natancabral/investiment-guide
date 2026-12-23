@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type Signal } from "../api";
+import ChartAnalysis from "../components/ChartAnalysis";
 import PriceChart from "../components/PriceChart";
 import SignalRow from "../components/SignalRow";
 import { SkChart, SkTable } from "../components/Skeleton";
@@ -20,6 +21,7 @@ export default function Markets() {
       <h2>Ações, FIIs e ETFs</h2>
       <p className="sub">Zona = posição do preço em relação ao próprio histórico (média de 200 dias, RSI, queda desde a máxima, faixa de 5 anos). Não avalia a empresa. Clique na linha para ver a explicação e o backtest.</p>
       <div className="chartbox"><b>{symbol}</b> <span className="muted">velas diárias e média de 200 dias</span>{quotes.isLoading ? <SkChart h={220} bare /> : quotes.data && <PriceChart data={quotes.data} />}</div>
+      <ChartAnalysis key={symbol} symbol={symbol} />
       <div className="row">
         <input style={{ flex: 1, minWidth: 220 }} type="search" placeholder="Pesquisar ativo" aria-label="Pesquisar ativo" value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="pills">{[["", "Todos"], ["barato", "Baratos"], ["neutro", "Neutros"], ["caro", "Caros"]].map(([v, t]) => <button key={v} type="button" className={zone === v ? "on" : ""} onClick={() => setZone(v)}>{t}</button>)}</div>

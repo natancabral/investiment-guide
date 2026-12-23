@@ -1,25 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, brl, num, type Signal } from "../api";
+import ChartAnalysis from "../components/ChartAnalysis";
 import PriceChart from "../components/PriceChart";
 import Zone from "../components/Zone";
 import { Sk, SkChart, SkText } from "../components/Skeleton";
 
 const MULT: Record<string, number> = { barato: 1.5, neutro: 1, caro: 0.5 };
+const RANGES: [string, number | undefined][] = [["3M", 90], ["6M", 180], ["1A", 365], ["2A", 730], ["5A", 1826], ["Máx", undefined]];
 
 export default function Crypto() {
   const sig = useQuery({ queryKey: ["signals"], queryFn: () => api<Signal[]>("/signals") });
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [base, setBase] = useState(300);
-  const quotes = useQuery({ queryKey: ["quotes", symbol], queryFn: () => api<any[]>(`/quotes/${symbol}?days=1500`) });
+  const [range, setRange] = useState("1A");
+  const quotes = useQuery({ queryKey: ["quotes", symbol], queryFn: () => api<any[]>(`/quotes/${symbol}?days=3000`) });
   const rows = (sig.data ?? []).filter((s) => s.asset_class === "cripto");
   const cur = rows.find((s) => s.symbol === symbol);
   return (
     <>
       <h2>Cripto</h2>
       <p className="sub">Réguas de preço do BTC e do ETH (média de 200 semanas, Mayer Multiple, RSI semanal, Fear & Greed). Não é previsão: a calculadora só mostra a regra de DCA da plataforma.</p>
-      <div className="row">{["BTCUSDT", "ETHUSDT"].map((s) => <button key={s} className={s === symbol ? "" : "sec"} onClick={() => setSymbol(s)}>{s}</button>)}</div>
-      <div className="chartbox">{quotes.isLoading ? <SkChart h={220} bare /> : quotes.data && <PriceChart data={quotes.data} />}</div>
+      <div className="row toolbar">
+        <div className="pills" role="group" aria-label="Moeda">{["BTCUSDT", "ETHUSDT"].map((s) => <button key={s} className={s === symbol ? "on" : ""} aria-pressed={s === symbol} onClick={() => setSymbol(s)}>{s}</button>)}</div>
+        <div className="pills" role="group" aria-label="Período">{RANGES.map(([label]) => <button key={label} className={label === range ? "on" : ""} aria-pressed={label === range} onClick={() => setRange(label)}>{label}</button>)}</div>
+      </div>
+      <div className="chartbox"><span className="muted small">Velas diárias e média de 200 dias</span>{quotes.isLoading ? <SkChart h={260} bare /> : quotes.data && <PriceChart data={quotes.data} height={260} days={RANGES.find(([l]) => l === range)?.[1]} />}</div>
+      <ChartAnalysis key={symbol} symbol={symbol} />
       {sig.isLoading ? <div className="card"><SkText lines={2} label="Carregando sinal…" /><Sk w={220} h={34} style={{ marginTop: 12 }} /></div> : cur ? (
         <div className="card">
           <p><Zone zone={cur.zone} score={cur.score} /> {cur.explanation}</p>
