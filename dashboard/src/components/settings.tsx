@@ -1,12 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api, put } from "../api";
 
-type SecretStatus = { configured: boolean; source: "tela" | "ambiente" | null; hint: string | null };
+export type SecretStatus = { configured: boolean; source: "tela" | "ambiente" | null; hint: string | null };
+
+/** Linha de configuração: título e dica à esquerda, controles à direita (use dentro de `.sections`). */
+export function Section({ title, hint, wide, children }: { title: string; hint?: ReactNode; wide?: boolean; children: ReactNode }) {
+  return (
+    <section aria-label={title} className={wide ? "wide" : undefined}>
+      <header><h3>{title}</h3>{hint && <p>{hint}</p>}</header>
+      <div>{children}</div>
+    </section>
+  );
+}
 
 export const errorText = (e: unknown) => <span className="err" role="alert">{(e as Error).message}</span>;
 export const useConfig = () => useQuery({ queryKey: ["config"], queryFn: () => api<any>("/config") });
-const useSecrets = () => useQuery({ queryKey: ["secrets"], queryFn: () => api<Record<string, SecretStatus>>("/secrets") });
+export const useSecrets = () => useQuery({ queryKey: ["secrets"], queryFn: () => api<Record<string, SecretStatus>>("/secrets") });
 
 /** Salva em /config ou /secrets e relê o que depende da mudança. */
 export function useSave(path: "/config" | "/secrets", done: () => void) {

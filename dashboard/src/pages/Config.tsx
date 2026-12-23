@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ComponentType } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type RunRow } from "../api";
-import { errorText, KeyField, useConfig, useSave } from "../components/settings";
+import { errorText, KeyField, Section, useConfig, useSave } from "../components/settings";
 import Trace from "../components/Trace";
 import YoutubeList from "../components/YoutubeList";
 import Backup from "../components/Backup";
@@ -19,19 +19,20 @@ function Data() {
     <label className="f">{label}<input type="number" min={1} max={1440} required value={value(k)} onChange={(e) => setDraft({ ...draft, [k]: +e.target.value })} /></label>
   );
   return (
-    <>
-      <h3>Frequência</h3>
-      <p className="sub">Os serviços releem estes valores a cada minuto. Mudar o intervalo reagenda o próximo ciclo.</p>
-      <form className="row" onSubmit={(e) => { e.preventDefault(); save.mutate(draft); }}>
-        {field("analysis_interval_minutes", "Análise (minutos)")}
-        {field("collect_interval_minutes", "Coleta de notícias (minutos)")}
-        <button disabled={!Object.keys(draft).length || save.isPending}>Salvar</button>
-        {save.isError && errorText(save.error)}
-      </form>
-      {cfg.data?.scheduler && <p className="muted">Próximas execuções: {Object.entries(cfg.data.scheduler.next_runs).map(([k, v]) => `${k} ${v ? new Date(v as string).toLocaleTimeString("pt-BR") : "—"}`).join(" · ")}</p>}
-      <h3>Cotações da B3</h3>
-      <div className="two"><section className="card" aria-label="brapi.dev"><b>brapi.dev</b><KeyField name="BRAPI_TOKEN" label="Token" site="https://brapi.dev/dashboard" /></section></div>
-    </>
+    <div className="sections">
+      <Section title="Frequência" hint="Os serviços releem estes valores a cada minuto. Mudar o intervalo reagenda o próximo ciclo.">
+        <form className="row" onSubmit={(e) => { e.preventDefault(); save.mutate(draft); }}>
+          {field("analysis_interval_minutes", "Análise (minutos)")}
+          {field("collect_interval_minutes", "Coleta de notícias (minutos)")}
+          <button disabled={!Object.keys(draft).length || save.isPending}>Salvar</button>
+          {save.isError && errorText(save.error)}
+        </form>
+        {cfg.data?.scheduler && <p className="muted small">Próximas execuções: {Object.entries(cfg.data.scheduler.next_runs).map(([k, v]) => `${k} ${v ? new Date(v as string).toLocaleTimeString("pt-BR") : "—"}`).join(" · ")}</p>}
+      </Section>
+      <Section title="Cotações da B3" hint="Token da brapi.dev, usado para buscar as cotações.">
+        <KeyField name="BRAPI_TOKEN" label="Token" site="https://brapi.dev/dashboard" />
+      </Section>
+    </div>
   );
 }
 
@@ -83,8 +84,8 @@ export default function Config() {
   const { Panel } = current;
   return (
     <>
-      <div className="crumbs"><button type="button" className="link" onClick={() => open(null)}>← Configurações</button><span className="muted">/</span><b>{current.label}</b></div>
-      <div className="pills" role="group" aria-label="Seções">
+      <nav className="crumbs" aria-label="Você está em"><button type="button" className="link" onClick={() => open(null)}>Configurações</button><span aria-hidden="true">/</span><b aria-current="page">{current.label}</b></nav>
+      <div className="tabs" role="group" aria-label="Seções">
         {TABS.map((t) => <button type="button" key={t.id} className={t.id === current.id ? "on" : ""} aria-pressed={t.id === current.id} onClick={() => open(t.id)}>{t.label}</button>)}
       </div>
       <Panel />

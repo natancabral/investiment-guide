@@ -3,13 +3,15 @@ import { useMemo, useState } from "react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, num } from "../api";
 import { SkChart } from "./Skeleton";
+import { useChartColors } from "../theme";
 
 type Point = { date: string; value: number };
-const SERIES: [code: string, name: string, color: string][] = [["selic_meta", "Selic meta", "#8b5cf6"], ["ipca_12m", "IPCA 12 meses", "#e8590c"]];
+const SERIES: [code: string, name: string, color: "main" | "second"][] = [["selic_meta", "Selic meta", "main"], ["ipca_12m", "IPCA 12 meses", "second"]];
 const RANGES: [string, number][] = [["1 ano", 365], ["2 anos", 730], ["5 anos", 1830]];
 
 /** Selic e inflação no mesmo gráfico: a distância entre as linhas é o juro real aproximado. */
 export default function MacroChart() {
+  const c = useChartColors();
   const [days, setDays] = useState(730);
   const q = useQuery({
     queryKey: ["macro-chart"],
@@ -45,7 +47,7 @@ export default function MacroChart() {
             <YAxis width={44} tickFormatter={(v) => `${v}%`} />
             <Tooltip formatter={(v) => `${num(Number(v))}%`} labelFormatter={(m) => fmtMonth(String(m))} />
             <Legend />
-            {SERIES.map(([code, name, color]) => <Line key={code} dataKey={code} name={name} stroke={color} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />)}
+            {SERIES.map(([code, name, color]) => <Line key={code} dataKey={code} name={name} stroke={c[color]} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />)}
           </LineChart>
         </ResponsiveContainer>
       </div>

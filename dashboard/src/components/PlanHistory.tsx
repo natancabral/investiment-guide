@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, brl } from "../api";
+import Download from "./Download";
 
 const PROFILE: Record<string, string> = { conservador: "Conservador", moderado: "Intermediário", arrojado: "Arrojado" };
 
@@ -52,7 +53,7 @@ export default function PlanHistory({ current, onOpen, onDeleted }: {
           <td><div className="row" style={{ marginBottom: 0, gap: 8 }}>
             <button type="button" className="link small" disabled={open.isPending} onClick={() => open.mutate(r.id)}>{r.id === current ? "aberto" : "abrir"}</button>
             <button type="button" className="link small" onClick={() => { const v = window.prompt("Nome do plano", r.label ?? ""); if (v !== null) rename.mutate({ id: r.id, label: v.trim() }); }}>nomear</button>
-            <a className="small" href={`/api/plan/runs/${r.id}/json`} download>JSON</a>
+            <Download className="link small" href={`/api/plan/runs/${r.id}/json`} fallbackName="plano.json">JSON</Download>
             <button type="button" className="link small" onClick={() => { if (window.confirm("Apagar este plano do histórico? Não dá para desfazer.")) remove.mutate(r.id); }}>apagar</button>
           </div></td>
         </tr>)}</tbody>

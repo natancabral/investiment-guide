@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api";
+import { activeEntry, crumbs, MENUS, type Entry } from "./menu";
 import { RunningContext, SyncBadge, useServerEvents } from "./components/Activity";
 import ActionPlan from "./pages/ActionPlan";
 import Config from "./pages/Config";
@@ -9,7 +10,9 @@ import Evaluate from "./pages/Evaluate";
 import Fiis from "./pages/Fiis";
 import Banks from "./pages/Banks";
 import IrBolsa from "./pages/IrBolsa";
+import Irpf from "./pages/Irpf";
 import FixedIncome from "./pages/FixedIncome";
+import Habits from "./pages/Habits";
 import Learn from "./pages/Learn";
 import Markets from "./pages/Markets";
 import News from "./pages/News";
@@ -21,21 +24,32 @@ import Taxes from "./pages/Taxes";
 import Videos from "./pages/Videos";
 import { toggleTheme, useTheme } from "./theme";
 
-type Entry = [to: string, label: string];
-const menus: [string, Entry[]][] = [
-  ["Mercado", [["/mercado", "Ações, FIIs e ETFs"], ["/fiis", "Nota de FIIs"], ["/cripto", "Cripto"], ["/noticias", "Notícias e vídeos"], ["/videos", "Vídeos transcritos"]]],
-  ["Planejar", [["/plano", "Plano de Ação"], ["/compras", "Compras e alertas"], ["/avaliar", "Avaliar ações"], ["/renda-fixa", "Renda fixa: ofertas"], ["/instituicoes", "Bancos e corretoras"], ["/projecao", "Projeção 2046"], ["/impostos", "Impostos 2027"], ["/ir", "IR da bolsa"]]],
-];
+/** Onde a página está: "Mercado / Cripto". O primeiro nível é o menu (sem página própria) ou o Início. */
+function Crumbs() {
+  const { pathname, search } = useLocation();
+  const path = crumbs(pathname, search);
+  if (!path) return null;
+  const [group, page] = path;
+  return (
+    <nav className="crumbs" aria-label="Você está em">
+      {group === "Início" ? <Link to="/">Início</Link> : <span>{group}</span>}
+      <span aria-hidden="true">/</span><b aria-current="page">{page}</b>
+    </nav>
+  );
+}
 
 function Menu({ label, items }: { label: string; items: Entry[] }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const active = activeEntry(items, pathname, search);
   // Tirar o foco ao escolher fecha o menu aberto por teclado ou toque.
   const close = () => (document.activeElement as HTMLElement | null)?.blur();
   return (
     <div className="menu">
-      <button type="button" className={items.some(([to]) => to === pathname) ? "active" : ""} aria-haspopup="true"
+      <button type="button" className={active ? "active" : ""} aria-haspopup="true"
         onClick={(e) => e.currentTarget.focus()}>{label}</button>
-      <div className="drop">{items.map(([to, text]) => <NavLink key={to} to={to} onClick={close}>{text}</NavLink>)}</div>
+      <div className="drop">{items.map(([to, text]) => (
+        <Link key={to} to={to} onClick={close} className={to === active ? "active" : undefined}
+          aria-current={to === active ? "page" : undefined}>{text}</Link>))}</div>
     </div>
   );
 }
@@ -54,13 +68,12 @@ export default function App() {
       <header className="top">
         <div className="top-in">
           <Link className="logo" to="/">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9" /><path d="M15 6h6v6" /></svg>
+            <span className="logo-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9" /><path d="M15 6h6v6" /></svg></span>
             Investiment Guide
           </Link>
           <nav>
             <NavLink to="/" end>Início</NavLink>
-            <NavLink to="/aprender">Para iniciantes</NavLink>
-            {menus.map(([label, items]) => <Menu key={label} label={label} items={items} />)}
+            {MENUS.map(([label, items]) => <Menu key={label} label={label} items={items} />)}
             <NavLink to="/carteira">Carteira</NavLink>
             <NavLink to="/config">Configurações</NavLink>
           </nav>
@@ -76,8 +89,10 @@ export default function App() {
             {" "}Instale o Ollama ou salve uma chave do Claude, da OpenAI ou do OpenRouter em <Link to="/config">Configurações → IA</Link>.
           </div>
         )}
+        <Crumbs />
         <Routes>
           <Route path="/" element={<Overview />} />
+          <Route path="/habitos" element={<Habits />} />
           <Route path="/aprender" element={<Learn />} />
           <Route path="/plano" element={<ActionPlan />} />
           <Route path="/carteira" element={<Portfolio />} />
@@ -86,6 +101,7 @@ export default function App() {
           <Route path="/mercado" element={<Markets />} />
           <Route path="/fiis" element={<Fiis />} />
           <Route path="/ir" element={<IrBolsa />} />
+          <Route path="/irpf" element={<Irpf />} />
           <Route path="/cripto" element={<Crypto />} />
           <Route path="/noticias" element={<News />} />
           <Route path="/videos" element={<Videos />} />

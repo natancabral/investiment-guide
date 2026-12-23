@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api";
 import { errorText } from "./settings";
+import Download, { Busy } from "./Download";
 
 type Summary = { schema_version: string | null; tables: { table: string; rows: number; market: boolean }[] };
 type ImportResult = {
@@ -61,8 +62,8 @@ export default function Backup() {
       <label className="row"><input type="checkbox" checked={market} onChange={(e) => setMarket(e.target.checked)} />
         Incluir dados de mercado (cotações, Tesouro, séries macro, ofertas de renda fixa). O app baixa de novo, mas leva tempo.</label>
       <div className="row">
-        <a className="btn" href={href("json")} download>Baixar JSON</a>
-        <a className="btn sec" href={href("sql")} download>Baixar SQL</a>
+        <Download href={href("json")} fallbackName="backup.json">Baixar JSON</Download>
+        <Download className="sec" href={href("sql")} fallbackName="backup.sql">Baixar SQL</Download>
         <span className="muted small">{summary.data ? `${n(total)} linhas · esquema V${summary.data.schema_version}` : "…"}</span>
       </div>
       <p className="muted small">JSON é o formato recomendado para guardar. O SQL também restaura direto no Postgres, num banco
@@ -82,7 +83,7 @@ export default function Backup() {
             iguais aos do arquivo</label>
         </fieldset>
         <div className="row">
-          <button disabled={!file || imp.isPending}>{imp.isPending ? "Importando…" : "Importar"}</button>
+          <button disabled={!file || imp.isPending}>{imp.isPending ? <Busy>Importando… pode levar alguns minutos</Busy> : "Importar"}</button>
           {imp.isError && errorText(imp.error)}
         </div>
         <p className="muted small">Tudo ou nada: se algo no arquivo der erro, nenhum dado muda.</p>

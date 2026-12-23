@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api, brl, num, pct, post } from "../api";
 import MoneyInput from "../components/MoneyInput";
 import { SkTable } from "../components/Skeleton";
+import { Busy } from "../components/Download";
 
 const CLASSES: Record<string, string> = {
   reserva: "Reserva", selic: "Tesouro Selic", ipca: "Tesouro IPCA+", pre: "Prefixado", acoes: "Ações Brasil",
@@ -74,8 +75,8 @@ export default function Purchases() {
       </div>
       <div className="row">
         <button onClick={() => add.mutate()} disabled={add.isPending || !f.symbol.trim() || !Number(f.quantity)}>{add.isPending ? "Salvando…" : "Registrar"}</button>
-        <label className="f">…ou importe a nota de negociação da B3 (XLSX) ou CSV date,symbol,side,qty,price[,fees]<input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => e.target.files?.[0] && upload.mutate(e.target.files[0])} /></label>
-        {upload.isPending && <span>Importando…</span>}
+        <label className="f">…ou importe a nota de negociação da B3 (XLSX) ou CSV date,symbol,side,qty,price[,fees]<input type="file" accept=".xlsx,.xls,.csv" disabled={upload.isPending} onChange={(e) => e.target.files?.[0] && upload.mutate(e.target.files[0])} /></label>
+        {upload.isPending && <span className="syncing" role="status"><Busy>Importando…</Busy></span>}
         {upload.data && <span className="muted">{upload.data.found} compras no arquivo, {upload.data.added} novas.</span>}
         {(add.isError || upload.isError) && <span className="err">{((add.error || upload.error) as Error).message}</span>}
       </div>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { Busy } from "./Download";
 import { exportMarkdown, exportPdf, exportXlsx } from "../exportPage";
 
 const OPTIONS = [
@@ -29,13 +30,15 @@ export default function ExportMenu({ target, name }: { target: RefObject<HTMLEle
     setOpen(false);
     setBusy(o.key);
     setError(null);
+    // deixa o navegador pintar o "Gerando…" antes: montar PDF/Excel ocupa a tela por alguns segundos
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     try { await o.run(target.current, name); } catch (e) { setError(`Não foi possível exportar: ${(e as Error).message}`); } finally { setBusy(null); }
   };
 
   return (
     <div className="export" ref={box} data-export="skip">
       <button type="button" className="sec" aria-haspopup="menu" aria-expanded={open} disabled={busy !== null} onClick={() => setOpen(!open)}>
-        {busy ? "Gerando…" : "Exportar"}
+        {busy ? <Busy>Gerando…</Busy> : "Exportar"}
       </button>
       {open && (
         <div className="export-menu" role="menu">

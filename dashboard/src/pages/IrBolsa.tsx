@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { brl, num } from "../api";
+import { Busy } from "../components/Download";
 
 export default function IrBolsa() {
   const calc = useMutation({
@@ -15,8 +16,8 @@ export default function IrBolsa() {
     <>
       <h2>IR da bolsa</h2>
       <p className="sub">Importe o Excel de Negociação da Área do Investidor B3, com o histórico completo, ou um CSV com date,symbol,side,qty,price (data AAAA-MM-DD, side C ou V). O arquivo não é guardado.</p>
-      <div className="row"><input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => e.target.files?.[0] && calc.mutate(e.target.files[0])} />
-        {calc.isPending && <span>Calculando…</span>}{calc.isError && <span className="err">{(calc.error as Error).message}</span>}</div>
+      <div className="row"><input type="file" accept=".xlsx,.xls,.csv" disabled={calc.isPending} onChange={(e) => e.target.files?.[0] && calc.mutate(e.target.files[0])} />
+        {calc.isPending && <span className="syncing" role="status"><Busy>Calculando…</Busy></span>}{calc.isError && <span className="err">{(calc.error as Error).message}</span>}</div>
       {d && (<>
         {d.avisos.map((a: string) => <p className="err" key={a}>{a}</p>)}
         <table><thead><tr><th>Mês</th><th>Vendas de ações</th><th>Ganho isento</th><th>Comum</th><th>Day trade</th><th>FII</th><th>Imposto</th><th>DARF</th></tr></thead>

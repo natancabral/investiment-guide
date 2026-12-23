@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, post, put } from "../api";
 import { useRunning } from "../components/Activity";
+import { Section } from "../components/settings";
 import { Sk, SkPage, SkTable } from "../components/Skeleton";
+import { Busy } from "../components/Download";
 
 const split = (text: string) => text.split(/[\s,;]+/).filter(Boolean);
 
@@ -30,26 +32,33 @@ export default function Email() {
     </SkPage>
   );
   return (
-    <>
-      <h3>E-mail</h3>
-      <p className="sub">{data.accounts.length ? `Contas: ${data.accounts.map((a: any) => a.address).join(", ")}` : "Nenhuma conta conectada. Conecte em Investment Guide > Configuração, no menu do app."}</p>
-      <p className="muted">Só são lidas mensagens dos remetentes abaixo (um endereço ou domínio por linha). Se a IA escolhida for na nuvem (Claude, OpenAI ou OpenRouter), o texto das newsletters é enviado a esse serviço.</p>
-      <div className="row">
-        <label className="f">Notas e extratos<textarea rows={4} value={statements} onChange={(e) => setStatements(e.target.value)} /></label>
-        <label className="f">Newsletters<textarea rows={4} value={newsletters} onChange={(e) => setNewsletters(e.target.value)} /></label>
-      </div>
-      <div className="row">
-        <label><input type="checkbox" checked={sendDigest} onChange={(e) => setSendDigest(e.target.checked)} /> Enviar o resumo diário para o meu e-mail</label>
-        <button onClick={() => save.mutate()} disabled={save.isPending}>Salvar</button>
-        <button onClick={() => sync.mutate()} disabled={sync.isPending || syncing || !data.accounts.length}>{syncing ? <><span className="spin" aria-hidden="true" /> Buscando…</> : "Buscar agora"}</button>
-      </div>
+    <div className="sections">
+      <Section title="Conta" hint="Conecte em Investment Guide > Configuração, no menu do app.">
+        {data.accounts.length
+          ? <p className="kv-list">{data.accounts.map((a: any) => <span key={a.address}>{a.address}</span>)}</p>
+          : <p className="muted">Nenhuma conta conectada.</p>}
+      </Section>
+      <Section title="Remetentes" hint="Só são lidas mensagens destes remetentes, um endereço ou domínio por linha. Com IA na nuvem, o texto das newsletters vai para esse serviço.">
+        <div className="form">
+          <label className="f">Notas e extratos<textarea rows={4} value={statements} onChange={(e) => setStatements(e.target.value)} /></label>
+          <label className="f">Newsletters<textarea rows={4} value={newsletters} onChange={(e) => setNewsletters(e.target.value)} /></label>
+        </div>
+      </Section>
+      <Section title="Resumo e busca">
+        <label className="check"><input type="checkbox" checked={sendDigest} onChange={(e) => setSendDigest(e.target.checked)} /> Enviar o resumo diário para o meu e-mail</label>
+        <div className="row">
+          <button onClick={() => save.mutate()} disabled={save.isPending}>Salvar</button>
+          <button className="sec" onClick={() => sync.mutate()} disabled={sync.isPending || syncing || !data.accounts.length}>{syncing ? <><span className="spin" aria-hidden="true" /> Buscando…</> : "Buscar e-mails agora"}</button>
+        </div>
+      </Section>
+      <Section title="Anexos encontrados" hint="Anexos dos remetentes acima. Os que não são PDF podem ser importados na carteira." wide>
       {importDoc.isError && <p className="err">{(importDoc.error as Error).message}</p>}
-      <h3>Anexos encontrados</h3>
       {data.documents.length === 0 ? <p className="muted">Nenhum anexo ainda.</p> : (
         <table><thead><tr><th>Data</th><th>Remetente</th><th>Assunto</th><th>Arquivo</th><th></th></tr></thead>
           <tbody>{data.documents.map((d: any) => <tr key={d.id}><td>{d.received_at && new Date(d.received_at).toLocaleDateString("pt-BR")}</td><td>{d.sender}</td><td>{d.subject}</td><td>{d.filename}</td>
-            <td>{d.filename.toLowerCase().endsWith(".pdf") ? <span className="muted">PDF guardado</span> : <button onClick={() => importDoc.mutate(d.id)} disabled={importDoc.isPending}>{d.imported_at ? "Importar de novo" : "Importar na carteira"}</button>}</td></tr>)}</tbody></table>
+            <td>{d.filename.toLowerCase().endsWith(".pdf") ? <span className="muted">PDF guardado</span> : <button className={d.imported_at ? "sec" : undefined} onClick={() => importDoc.mutate(d.id)} disabled={importDoc.isPending}>{importDoc.isPending && importDoc.variables === d.id ? <Busy>Importando…</Busy> : d.imported_at ? "Importar de novo" : "Importar na carteira"}</button>}</td></tr>)}</tbody></table>
       )}
-    </>
+      </Section>
+    </div>
   );
 }

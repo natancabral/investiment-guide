@@ -54,6 +54,7 @@ const CHAPTERS: Chapter[] = [
       </ol>
       <h3>Se não pode se arriscar, não se arrisque</h3>
       <p>Isso não é covardia. É matemática. Quem precisa do dinheiro em 8 meses e investe em ações pode ser obrigado a vender justamente no pior momento, e aí a queda deixa de ser temporária e vira perda de verdade. Pergunte antes: <i>se esse valor cair 40% e ficar assim por três anos, minha vida muda?</i> Se a resposta for sim, o valor é alto demais.</p>
+      <p>Ainda organizando o orçamento, as dívidas ou a reserva? Comece por <Link to="/habitos">Dinheiro no dia a dia</Link>.</p>
       <p>Também não existe obrigação de investir em bolsa. Uma vida financeira organizada só com renda fixa é melhor que uma carteira de ações que tira o seu sono.</p>
     </>),
   },

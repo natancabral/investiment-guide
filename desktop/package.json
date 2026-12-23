@@ -2,7 +2,7 @@
   "name": "investiment-guide-desktop",
   "productName": "Investiment Guide",
   "desktopName": "investiment-guide.desktop",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "main": "src/main.js",
   "scripts": {

@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { SkNews, SkText } from "../components/Skeleton";
 import Zone from "../components/Zone";
+import Download from "../components/Download";
 
 interface VideoRow {
   id: number; title: string; url: string; published_at: string | null; collected_at: string; source_slug: string; source: string;
@@ -43,8 +44,8 @@ function Reader({ id }: { id: number }) {
       <h3 style={{ marginTop: 0 }}><a href={v.url} target="_blank" rel="noreferrer">▶ {v.title}</a></h3>
       <div className="muted">{v.source} · {day(v.published_at)} · {ORIGIN[v.origin] ?? v.origin}{v.language ? ` (${v.language})` : ""}</div>
       <div className="row" style={{ margin: "10px 0" }}>
-        <a className="btn" href={`/api/videos/${v.id}/transcript.md`}>Baixar .md</a>
-        {v.has_srt && <a className="btn" href={`/api/videos/${v.id}/transcript.srt`}>Baixar legenda .srt</a>}
+        <Download href={`/api/videos/${v.id}/transcript.md`} fallbackName="transcricao.md">Baixar .md</Download>
+        {v.has_srt && <Download href={`/api/videos/${v.id}/transcript.srt`} fallbackName="legenda.srt">Baixar legenda .srt</Download>}
         <button type="button" className="sec" onClick={copy}>{copied ? "Copiado" : "Copiar Markdown"}</button>
       </div>
       {(v.summary || v.thesis) && (
