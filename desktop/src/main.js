@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } = require("electron");
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -311,6 +311,26 @@ function lockNavigation(window, allowed) {
   window.webContents.on("will-navigate", (event, url) => { if (!url.startsWith(allowed)) event.preventDefault(); });
 }
 
+/** O Electron concede qualquer permissão pedida por uma página. Aqui só o dashboard e a configuração podem
+ * copiar para a área de transferência; câmera, microfone, notificações, localização etc. são negados. */
+const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
+const isAppOrigin = (url) => {
+  try {
+    const { protocol, origin } = new URL(url);
+    return protocol === "file:" || origin === API;
+  } catch {
+    return false;
+  }
+};
+
+function lockPermissions() {
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) =>
+    callback(ALLOWED_PERMISSIONS.has(permission) && isAppOrigin(details.requestingUrl)));
+  ses.setPermissionCheckHandler((_wc, permission, origin) => ALLOWED_PERMISSIONS.has(permission) && isAppOrigin(origin));
+  ses.setDevicePermissionHandler(() => false);
+}
+
 function showSetup() {
   if (setupWin) return setupWin.focus();
   setupWin = new BrowserWindow({ width: 760, height: 860, title: "Configuração", ...WINDOW_ICON,
@@ -420,6 +440,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => (win ?? setupWin)?.focus());
   app.whenReady().then(() => {
+    lockPermissions();
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: app.name, submenu: [
         { role: "about" },

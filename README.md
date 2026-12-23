@@ -24,7 +24,7 @@ Baixe o instalador do seu sistema na página de [Releases](https://github.com/na
 
 | Sistema | Arquivo | Instalação |
 | --- | --- | --- |
-| macOS | `.dmg` | arraste o app para Aplicativos. Sem assinatura: se o macOS bloquear, libere em Ajustes › Privacidade e Segurança |
+| macOS | `-mac-arm64.dmg` (Apple Silicon) ou `-mac-x64.dmg` (Intel) | arraste o app para Aplicativos. Sem assinatura: se o macOS bloquear, libere em Ajustes › Privacidade e Segurança |
 | Windows | `.exe` | execute o instalador |
 | Debian/Ubuntu | `.deb` | `sudo apt install ./<arquivo>.deb` |
 | Fedora/RHEL | `.rpm` | `sudo dnf install ./<arquivo>.rpm` |
@@ -36,7 +36,7 @@ Na primeira abertura, o assistente instala o que faltar (Docker Desktop, uv/Pyth
 | Comando | Gera | Onde rodar |
 | --- | --- | --- |
 | `npm run build` | todos os que o sistema consegue | macOS: os quatro |
-| `npm run build:mac` | `.dmg` (arquitetura do Mac usado) | macOS |
+| `npm run build:mac` | `.dmg` arm64 e x64 | macOS |
 | `npm run build:win` | instalador `.exe` x64 | macOS ou Windows |
 | `npm run build:deb` | `.deb` x64 | macOS ou Linux |
 | `npm run build:rpm` | `.rpm` x64 | macOS ou Linux |

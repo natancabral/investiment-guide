@@ -2,7 +2,7 @@
   "name": "investiment-guide-desktop",
   "productName": "Investiment Guide",
   "desktopName": "investiment-guide.desktop",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "main": "src/main.js",
   "scripts": {
@@ -22,12 +22,20 @@
   "build": {
     "appId": "dev.investguide.desktop",
     "productName": "Investiment Guide",
+    "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
     "files": [
       "src/**"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true
+    },
     "extraResources": [
       {
         "from": "../analyzer",
@@ -60,8 +68,13 @@
       "category": "public.app-category.finance",
       "icon": "build/icon.png",
       "target": [
-        "dir",
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "identity": "-",
       "hardenedRuntime": false
@@ -74,14 +87,12 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "artifactName": "${name}-${version}-win-${arch}.${ext}"
+      "allowToChangeInstallationDirectory": true
     },
     "linux": {
       "icon": "build/icons",
       "category": "Office",
       "executableName": "investiment-guide",
-      "artifactName": "${name}-${version}-linux-${arch}.${ext}",
       "syncDesktopName": true
     }
   },
