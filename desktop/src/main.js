@@ -7,7 +7,8 @@ const path = require("node:path");
 // No Linux a janela só mostra ícone se receber um (macOS e Windows usam o do executável)
 const WINDOW_ICON = process.platform === "linux" ? { icon: path.join(__dirname, "icon.png") } : {};
 const { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates } = require("./platform");
-const { LocalPostgres, binDir } = require("./postgres");
+const { LocalPostgres, binDir, VERSION_PACKAGE } = require("./postgres");
+const { upgradeIfNeeded } = require("./pg-upgrade");
 
 let API_PORT = Number(process.env.INVEST_API_PORT || 28418); // trocada por uma livre se estiver ocupada
 let DB_PORT = Number(process.env.INVEST_DB_PORT || 25441); // trocada por uma livre se estiver ocupada
@@ -243,6 +244,7 @@ let databaseUp = null;
 
 async function startDatabase(log = () => {}) {
   databaseUp ??= (async () => {
+    await upgradeDatabase(log);
     const fresh = !postgres.initialised;
     if (fresh) log("Criando o banco de dados…");
     if (!(await postgres.runningPort()) && (await portBusy(DB_PORT))) DB_PORT = await freePort();
@@ -267,6 +269,25 @@ async function startDatabase(log = () => {}) {
     databaseUp = null;
     throw error;
   }
+}
+
+/** App com uma versão maior nova do Postgres e dados da anterior: os dados vão para um cluster novo (src/pg-upgrade.js).
+ * A cópia usa o analyzer, que já está instalado sempre que há dados. */
+async function upgradeDatabase(log) {
+  await upgradeIfNeeded(postgres, {
+    pkg: VERSION_PACKAGE(process.platform, process.arch),
+    workDir: data("tmp"),
+    port: freePort,
+    startNew: async () => {
+      DB_PORT = await postgres.start(await freePort());
+      databaseStarted = true;
+    },
+    copy: (url) => {
+      if (!fs.existsSync(venvBin())) throw new Error("o ambiente Python do app não está instalado");
+      return run(venvBin(), ["db-import", "--from", url], { onLine: log });
+    },
+    log,
+  });
 }
 
 /** Quem já usava o app tinha o banco no Docker: na primeira abertura desta versão, os dados vêm para o banco
