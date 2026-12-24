@@ -1,5 +1,6 @@
 // Um comando faz tudo: instala o que falta e roda. Uso: node scripts/run.mjs start|dev|test|build [alvos]
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -8,6 +9,9 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DESKTOP = path.join(ROOT, "desktop");
 const DASHBOARD = path.join(ROOT, "dashboard");
+// .noindex: o Spotlight não mostra os .app desempacotados (mac/, mac-arm64/) como apps duplicados
+const RELEASE = path.join(DESKTOP, "release.noindex");
+const INSTALLER = /\.(dmg|zip|exe|deb|rpm|AppImage)(\.blockmap)?$/;
 const WINDOWS = process.platform === "win32";
 
 // no Windows npm/npx são .cmd e só rodam pelo shell
@@ -70,9 +74,17 @@ function build(wanted) {
   run(has("python3") ? "python3" : "python", [path.join("scripts", "bump-version.py"), "--build"]);
   run("npm", ["run", "build"], DASHBOARD);
   run("npm", ["run", "postgres", "--", ...new Set(targets.flatMap((t) => POSTGRES[t]))], DESKTOP);
+  const version = JSON.parse(fs.readFileSync(path.join(DESKTOP, "package.json"), "utf8")).version;
+  // instaladores de outras versões saem da pasta (cada um tem 100-180 MB; as versões publicadas ficam no GitHub)
+  if (fs.existsSync(RELEASE))
+    for (const name of fs.readdirSync(RELEASE))
+      if (INSTALLER.test(name) && !name.includes(`-${version}-`)) fs.rmSync(path.join(RELEASE, name));
   for (const target of targets)
     run("npx", ["--no", "--", "electron-builder", ...ARGS[target], "--publish", "never"], DESKTOP);
-  console.log(`\n✓ Pronto: ${targets.join(", ")} em desktop/release/`);
+  const files = fs.readdirSync(RELEASE).filter((n) => INSTALLER.test(n) && !n.endsWith(".blockmap")).sort();
+  const sums = files.map((n) => `${crypto.createHash("sha256").update(fs.readFileSync(path.join(RELEASE, n))).digest("hex")}  ${n}`);
+  fs.writeFileSync(path.join(RELEASE, "SHA256SUMS.txt"), sums.join("\n") + "\n");
+  console.log(`\n✓ Pronto (${version}): ${targets.join(", ")} em desktop/release.noindex/\n  ${files.join("\n  ")}\n  SHA256SUMS.txt`);
 }
 
 const busy = (port) => new Promise((resolve) => {

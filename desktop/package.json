@@ -26,7 +26,7 @@
     "productName": "Investiment Guide",
     "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
     "directories": {
-      "output": "release"
+      "output": "release.noindex"
     },
     "files": [
       "src/**",
@@ -104,7 +104,8 @@
     }
   },
   "description": "Acompanhamento local de investimentos (análise educacional)",
-  "homepage": "http://localhost",
+  "homepage": "https://github.com/natancabral/investiment-guide",
+  "license": "MIT",
   "author": {
     "name": "Investiment Guide",
     "email": "noreply@investiment-guide.invalid"

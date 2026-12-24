@@ -16,3 +16,4 @@ logs/
 analyzer/eval/*.tmp
 # Electron
 desktop/release/
+desktop/release.noindex/
