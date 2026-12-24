@@ -547,7 +547,7 @@ function lockPermissions() {
 
 function showSetup() {
   if (setupWin) return setupWin.focus();
-  setupWin = new BrowserWindow({ width: 760, height: 860, title: "Configuração", ...WINDOW_ICON,
+  setupWin = new BrowserWindow({ width: 980, height: 820, minWidth: 420, minHeight: 520, title: "Configuração", ...WINDOW_ICON,
     webPreferences: { preload: path.join(__dirname, "preload.js") } });
   lockNavigation(setupWin, "file://");
   setupWin.loadFile(path.join(__dirname, "setup.html"));

@@ -48,12 +48,14 @@ code, pre, .mono { font-family:var(--mono); }
 .top { position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:16px; min-height:61px; padding:12px 24px; background:var(--bg); border-bottom:1px solid var(--line); }
 .page-title { margin:0; font-size:20px; font-weight:700; letter-spacing:-.02em; text-transform:uppercase; }
 .top .status { margin-left:auto; }
-main { width:100%; max-width:880px; margin:0 auto; padding:20px 24px 32px; display:flex; flex-direction:column; gap:12px; }
+main { width:100%; max-width:880px; margin:0 auto; padding:20px 24px 32px; }
+main > section { display:flex; flex-direction:column; gap:12px; }
 
 /* ---------- cards ---------- */
 .panel { padding:18px 20px; border:1px solid var(--line); border-radius:var(--r-card); background:var(--card); }
 .panel > .k { margin:0 0 4px; font-size:14px; font-weight:700; text-transform:uppercase; letter-spacing:-.01em; }
 .panel > .lead { margin:0 0 14px; color:var(--ink-2); }
+#keysQuotes, #keysAi { display:flex; flex-direction:column; gap:12px; }
 .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .section-head { margin:8px 0 0; }
 .section-head h2 { margin:0; font-size:14px; font-weight:700; text-transform:uppercase; }
@@ -160,6 +162,7 @@ details.more[open] summary { margin-bottom:6px; }
   .rail-ico { width:40px; height:26px; }
   .top { padding:10px 12px; }
   main { padding:12px 12px 84px; }
-  .grid-2 { grid-template-columns:1fr; }
+  #keysQuotes, #keysAi { display:flex; flex-direction:column; gap:12px; }
+.grid-2 { grid-template-columns:1fr; }
 }
 @media (prefers-reduced-motion:reduce) { .spin, .skeleton, .bar.busy::after { animation:none; } .bar > span { transition:none; } }

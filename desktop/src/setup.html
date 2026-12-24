@@ -2,113 +2,170 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Configuração</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 20px 26px 40px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  section { border: 1px solid #8884; border-radius: 12px; padding: 14px 16px; margin-top: 14px; }
-  h2 { font-size: 16px; margin: 0 0 8px; }
-  button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 0; background: #5b2bb5; color: #fff; cursor: pointer; }
-  button:disabled { opacity: .45; cursor: default; }
-  input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #8886; width: 100%; box-sizing: border-box; }
-  label { display: block; margin: 8px 0; font-weight: 600; }
-  label span, .muted { font-weight: 400; opacity: .7; }
-  .line { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; }
-  .ok { color: #1a9b55; } .bad { color: #d64545; }
-  .notice { border: 1px solid #c98a0080; background: #c98a0014; border-radius: 12px; padding: 12px 16px; margin-top: 14px; }
-  .notice p { margin: 4px 0; }
-  a { color: #7a4fd6; }
-  pre { max-height: 150px; overflow: auto; background: #8881; padding: 8px; border-radius: 8px; white-space: pre-wrap; font-size: 11px; }
-  fieldset { border: 0; padding: 0; margin: 0; }
-  details > summary { cursor: pointer; margin-top: 18px; font-weight: 600; }
-  .step { display: flex; gap: 10px; padding: 5px 0; }
-  .step .mark { width: 1.2em; text-align: center; }
-  .step .detail { opacity: .75; }
-  .step.waiting { color: #b07800; }
-</style>
+<link rel="stylesheet" href="setup.css">
 </head>
 <body>
-  <h1>Configuração</h1>
-  <div class="muted">Tudo roda no seu computador. Não há login.</div>
-  <p id="error" class="bad" role="alert"></p>
+<div class="shell">
+  <aside class="rail">
+    <div class="rail-logo" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 14 4-4 3 3 5-6"/></svg>
+    </div>
+    <nav aria-label="Seções" id="nav"></nav>
+    <div class="rail-foot">
+      <button class="rail-theme" id="theme" type="button"></button>
+    </div>
+  </aside>
 
-  <section id="auto" hidden>
-    <h2>Preparando tudo para você</h2>
-    <p class="muted">Pode deixar esta janela aberta: o app instala o que falta e abre sozinho.
-      Se algo precisar de você, aparece aqui com o que fazer.</p>
-    <div id="steps"></div>
-    <button id="retry" hidden>Tentar de novo</button>
-    <p class="muted">A IA local é instalada depois, em segundo plano, com o app já aberto. Sem ela tudo funciona,
-      menos resumos e análise de notícias. Quem preferir uma IA na nuvem salva a chave em Ajustes → IA.</p>
-  </section>
+  <div class="main-col">
+    <header class="top">
+      <h1 class="page-title" id="title">Instalação</h1>
+      <span class="status" id="status"></span>
+    </header>
 
-  <details id="advanced">
-  <summary>Configurações avançadas (opcional)</summary>
-  <div class="notice" id="aiNotice">
-    <strong>Nenhuma IA configurada ainda.</strong> O app funciona sem IA; só resumos, análise de notícias, vídeos e o
-    plano com IA ficam de fora até ela existir.
-    <p>Grátis, no seu computador: o Ollama é instalado sozinho em segundo plano quando o app abre.</p>
-    <p>Na nuvem, pago por uso: salve uma chave do Claude, da OpenAI ou do OpenRouter no passo 3.</p>
+    <main>
+      <!-- ============================ INSTALAÇÃO ============================ -->
+      <section data-view="instalar">
+        <div class="panel hero">
+          <div class="hero-row">
+            <div>
+              <p class="label" id="heroLabel">Preparando o Investiment Guide</p>
+              <p class="hero-title" id="heroTitle">Verificando o que já está no computador…</p>
+            </div>
+            <div class="big" id="percent">0<small>%</small></div>
+          </div>
+          <div class="bar busy" id="bar" role="progressbar" aria-label="Progresso da instalação" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width:0%"></span></div>
+          <div class="small" id="heroSub">Pode deixar esta janela aberta. O app instala sozinho o que faltar e abre quando terminar.</div>
+        </div>
+
+        <div class="alert bad" id="failBox" role="alert" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+          <div>
+            <b>A instalação parou</b>
+            <p id="failText"></p>
+            <div class="actions"><button class="primary" id="retry" type="button">Tentar de novo</button></div>
+          </div>
+        </div>
+
+        <ol class="steps" id="steps" aria-live="polite"></ol>
+
+        <div class="panel" id="doneBox" hidden>
+          <p class="k">Tudo pronto</p>
+          <p class="lead">O Investiment Guide está instalado. Chaves e e-mail são opcionais e podem ser ajustados a qualquer momento.</p>
+          <div class="actions">
+            <button class="primary" id="open" type="button">Abrir o Investiment Guide</button>
+            <button class="sec" id="repair" type="button">Reinstalar o que faltar</button>
+          </div>
+        </div>
+
+        <div class="alert" id="aiNote">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v2"/><path d="M12 19v2"/><path d="M5 12H3"/><path d="M21 12h-2"/><path d="M8 8h8v8H8z"/></svg>
+          <div>
+            <b>E a inteligência artificial?</b>
+            <p id="aiText">A IA grátis (Ollama) é instalada depois, em segundo plano, com o app já aberto. Sem ela tudo funciona, menos resumos e análise de notícias. Prefere uma IA na nuvem? Cole a chave em <a href="#chaves">Chaves</a>.</p>
+          </div>
+        </div>
+
+        <details class="log">
+          <summary>Ver detalhes técnicos</summary>
+          <pre id="log">Nada por aqui ainda.</pre>
+        </details>
+      </section>
+
+      <!-- ============================ CHAVES ============================ -->
+      <section data-view="chaves" hidden>
+        <div class="alert">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z"/><path d="M12 8h.01"/><path d="M11 12h1v4h1"/></svg>
+          <div>
+            <b>Nenhuma chave é obrigatória</b>
+            <p>O app funciona sem elas. Cada chave libera um recurso extra. Elas ficam só no seu computador, cifradas pelo cofre de senhas do sistema.</p>
+          </div>
+        </div>
+
+        <div class="section-head"><h2>Cotações</h2><p>Preços atualizados das ações e fundos da B3.</p></div>
+        <div id="keysQuotes"></div>
+
+        <div class="section-head"><h2>IA na nuvem</h2><p>Opcional e paga por uso. Sem chave, o app usa a IA grátis no seu computador. Basta uma das três.</p></div>
+        <div id="keysAi" class="field-list"></div>
+      </section>
+
+      <!-- ============================ E-MAIL ============================ -->
+      <section data-view="email" hidden>
+        <div class="alert" id="mailLocked" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z"/><path d="M12 7v5l3 2"/></svg>
+          <div><b>Disponível depois da instalação</b><p>Termine a instalação e volte aqui para conectar um e-mail.</p></div>
+        </div>
+        <div class="panel">
+          <p class="k">Para que serve</p>
+          <p class="lead" style="margin:0">O app lê só as mensagens dos remetentes que você escolher (na tela E-mail do app) e, se você ativar, manda o resumo diário para o seu próprio endereço. Opcional.</p>
+        </div>
+
+        <div class="panel" id="accountsBox" hidden>
+          <p class="k">Contas conectadas</p>
+          <ul class="accounts" id="accounts"></ul>
+        </div>
+
+        <div class="grid-2">
+          <form class="panel field" id="gmailForm" autocomplete="off">
+            <div class="field-head"><div><h3>Gmail</h3><p>Use uma senha de app, não a sua senha do Google.</p></div></div>
+            <label class="field" style="gap:4px">
+              <span class="label">Seu endereço do Gmail</span>
+              <input type="email" id="gmailAddress" placeholder="voce@gmail.com" required>
+            </label>
+            <label class="field" style="gap:4px">
+              <span class="label">Senha de app (16 letras)</span>
+              <span class="input-wrap"><input class="secret" type="password" id="gmailPassword" placeholder="abcd efgh ijkl mnop" required><button class="peek" type="button" data-peek="gmailPassword">mostrar</button></span>
+              <span class="hint" id="gmailHint">Pode colar com ou sem espaços.</span>
+            </label>
+            <details class="more">
+              <summary>Como criar a senha de app</summary>
+              <ol class="howto">
+                <li>Ative a verificação em duas etapas na sua conta Google.</li>
+                <li>Abra <a href="https://myaccount.google.com/apppasswords" target="_blank">myaccount.google.com/apppasswords</a>.</li>
+                <li>Dê um nome (ex.: "Investiment Guide") e clique em Criar.</li>
+                <li>Copie as 16 letras que aparecem e cole aqui.</li>
+              </ol>
+            </details>
+            <div class="actions"><button class="primary needs-install" id="gmail" type="submit">Conectar Gmail</button></div>
+          </form>
+
+          <div class="panel field">
+            <div class="field-head"><div><h3>Hotmail / Outlook</h3><p>Você entra pela página da Microsoft; o app não vê sua senha.</p></div><span id="msStatus"></span></div>
+            <label class="field" style="gap:4px">
+              <span class="label">Client ID do aplicativo Microsoft</span>
+              <span class="input-row"><input class="secret" id="MS_CLIENT_ID" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false"><button class="sec" type="button" id="saveMs">Salvar</button></span>
+              <span class="hint" id="msHint">Um código no formato 8-4-4-4-12, criado uma vez no site da Microsoft.</span>
+            </label>
+            <details class="more">
+              <summary>Como criar o Client ID (uns 5 minutos)</summary>
+              <ol class="howto">
+                <li>Em <a href="https://entra.microsoft.com" target="_blank">entra.microsoft.com</a>, abra "Registros de aplicativo" e crie um novo (a Microsoft pode pedir uma conta Azure gratuita).</li>
+                <li>Tipos de conta: inclua contas pessoais da Microsoft.</li>
+                <li>Em Autenticação, ative "Permitir fluxos de cliente público".</li>
+                <li>Em Permissões de API (Microsoft Graph, delegadas): User.Read, Mail.Read, Mail.Send e offline_access.</li>
+                <li>Copie o "ID do aplicativo (cliente)" e cole acima.</li>
+              </ol>
+            </details>
+            <div class="code-box" id="outlookCode" hidden></div>
+            <div class="actions"><button class="primary needs-install" id="outlook" type="button">Conectar Hotmail/Outlook</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================ TESTAR ============================ -->
+      <section data-view="testar" hidden>
+        <div class="panel">
+          <p class="k">Testar as conexões</p>
+          <p class="lead">Confere se cada chave salva funciona e se o banco responde. Leva alguns segundos.</p>
+          <div class="actions"><button class="primary needs-install" id="check" type="button">Testar agora</button></div>
+          <ul class="checks" id="checks"></ul>
+        </div>
+      </section>
+    </main>
   </div>
-
-  <section>
-    <h2>1. Programas</h2>
-    <div id="prereqs">Verificando…</div>
-    <p id="wingetTerms" class="muted" hidden>A instalação usa o winget e aceita os termos de cada programa.</p>
-    <button id="refresh">Verificar</button>
-  </section>
-
-  <section>
-    <h2>2. Banco, Python e bibliotecas</h2>
-    <button id="install" disabled>Reinstalar</button> <span id="installed" class="ok"></span>
-    <pre id="log" hidden></pre>
-  </section>
-
-  <section>
-    <h2>3. Chaves (todas opcionais)</h2>
-    <label>Token brapi.dev <span>cotações da B3 · brapi.dev/dashboard</span><input type="password" id="BRAPI_TOKEN" autocomplete="off"></label>
-    <label>Chave da Anthropic (Claude) <span>sem ela a IA é o Ollama · console.anthropic.com</span><input type="password" id="ANTHROPIC_API_KEY" autocomplete="off"></label>
-    <label>Chave da OpenAI (ChatGPT) <span>platform.openai.com/api-keys</span><input type="password" id="OPENAI_API_KEY" autocomplete="off"></label>
-    <label>Chave do OpenRouter <span>openrouter.ai/keys</span><input type="password" id="OPENROUTER_API_KEY" autocomplete="off"></label>
-    <p class="muted">O provedor e o modelo são escolhidos depois, na aba IA.</p>
-    <label>Client ID da Microsoft <span>só para conectar Hotmail/Outlook</span><input id="MS_CLIENT_ID" autocomplete="off"></label>
-    <details><summary class="muted">Como criar o Client ID</summary>
-      <ol class="muted">
-        <li>Em entra.microsoft.com, abra "Registros de aplicativo" e crie um novo (a Microsoft pode pedir uma conta Azure gratuita).</li>
-        <li>Tipos de conta: inclua contas pessoais da Microsoft.</li>
-        <li>Em Autenticação, ative "Permitir fluxos de cliente público".</li>
-        <li>Em Permissões de API (Microsoft Graph, delegadas): User.Read, Mail.Read, Mail.Send e offline_access.</li>
-        <li>Copie o "ID do aplicativo (cliente)".</li>
-      </ol>
-    </details>
-    <button id="saveKeys">Salvar chaves</button> <span id="keysSaved" class="ok"></span>
-  </section>
-
-  <section>
-    <h2>4. Testar as APIs</h2>
-    <button id="check" class="needs-install" disabled>Testar</button>
-    <div id="checks"></div>
-  </section>
-
-  <section>
-    <h2>5. E-mail (opcional)</h2>
-    <p class="muted">O app lê só mensagens dos remetentes que você escolher na tela E-mail e, se você ativar, envia o resumo diário para o seu próprio endereço.</p>
-    <div id="accounts"></div>
-    <fieldset class="needs-install" disabled>
-      <label>Gmail<input type="email" id="gmailAddress" placeholder="voce@gmail.com"></label>
-      <label>Senha de app do Google <span>myaccount.google.com/apppasswords · exige verificação em duas etapas. Não é a sua senha normal.</span><input type="password" id="gmailPassword" autocomplete="off"></label>
-      <button id="gmail">Conectar Gmail</button>
-      <button id="outlook">Conectar Hotmail/Outlook</button>
-      <p id="outlookCode"></p>
-    </fieldset>
-  </section>
-
-  <section>
-    <button id="open" class="needs-install" disabled>Abrir o Investiment Guide</button>
-  </section>
-  </details>
-  <script src="setup.js"></script>
+</div>
+<script src="setup.js"></script>
 </body>
 </html>
