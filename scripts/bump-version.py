@@ -5,14 +5,12 @@ Uso:
   bump-version.py --build           chamado pelo build dos instaladores
   bump-version.py minor|patch       sobe à mão, só na cópia de trabalho
 
-A versão só muda no build, não a cada commit. Regra (o major nunca muda),
-olhando os commits desde a última tag vX.Y.Z:
-  só fix: ...     -> patch   0.2.0 -> 0.2.1
-  qualquer outro  -> minor   0.2.1 -> 0.3.0
+A versão só muda no build, não a cada commit. Cada build sobe o minor
+(0.13.0 -> 0.14.0); o major nunca muda. Um `npm run build` com vários alvos
+(mac, win, deb, rpm) conta como um build só.
 
 No modo --build sai um commit "chore: versão X.Y.Z" só com os arquivos da
-versão, e a tag vX.Y.Z. Sem commit novo desde a última tag, nada muda (gerar
-mac e win em seguida dá a mesma versão). Para pular: SKIP_VERSION_BUMP=1
+versão, e a tag vX.Y.Z. Para pular: SKIP_VERSION_BUMP=1
 """
 import os
 import re
@@ -34,7 +32,6 @@ TARGETS: dict[str, tuple[str, int] | None] = {
     "analyzer/pyproject.toml": (r'^(version = )"[^"]*"', 1),
     "analyzer/uv.lock": (r'^(name = "analyzer"\nversion = )"[^"]*"', 1),
 }
-PATCH_RE = re.compile(r"^fix\b", re.I)
 
 
 def git(*args: str, input: str | None = None, env: dict | None = None, check=True) -> str:
@@ -90,10 +87,7 @@ def manual(kind: str) -> None:
 
 
 def build() -> None:
-    """Sobe a versão antes de gerar os instaladores: commit "chore: versão X.Y.Z" só com os arquivos da versão, e tag.
-
-    Sem commit novo desde a última tag (outro alvo do mesmo build, ou build repetido) a versão fica como está.
-    """
+    """Sobe o minor antes de gerar os instaladores: commit "chore: versão X.Y.0" só com os arquivos da versão, e tag."""
     if os.environ.get("SKIP_VERSION_BUMP"):
         return
     if subprocess.run(["git", "rev-parse", "--git-dir"], cwd=ROOT, capture_output=True).returncode != 0:
@@ -103,25 +97,19 @@ def build() -> None:
         p = ROOT / rel
         return p.read_text() if p.exists() else None
 
-    current = version_from(read)
-    last = git("describe", "--tags", "--abbrev=0", "--match", "v*", check=False).strip()
-    if last and not git("rev-list", f"{last}..HEAD").strip():
-        print(f"versão {current} (sem commit novo desde {last})")
-        return
-
     files = [rel for rel in TARGETS if (ROOT / rel).exists()]
     dirty = git("status", "--porcelain", "--", *files).strip()
     if dirty:
         raise SystemExit(f"Commite antes de gerar: há mudanças em arquivos da versão\n{dirty}")
 
-    subjects = git("log", "--format=%s", f"{last}..HEAD" if last else "HEAD").splitlines()
-    kind = "patch" if subjects and all(PATCH_RE.match(s) for s in subjects) else "minor"
-    new = bump(current, kind)
+    new = bump(version_from(read), "minor")
+    if git("tag", "-l", f"v{new}").strip():
+        raise SystemExit(f"A tag v{new} já existe: confira VERSION e as tags antes de gerar")
     for rel in files:
         (ROOT / rel).write_text(rewrite(rel, read(rel) or "", new))
     git("commit", "-q", "-m", f"chore: versão {new}", "--", *files)
     git("tag", f"v{new}")
-    print(f"versão {new} ({kind}, {len(subjects)} commits desde {last or 'o início'})")
+    print(f"versão {new}")
 
 
 if __name__ == "__main__":
