@@ -7,7 +7,8 @@ const path = require("node:path");
 // No Linux a janela só mostra ícone se receber um (macOS e Windows usam o do executável)
 const WINDOW_ICON = process.platform === "linux" ? { icon: path.join(__dirname, "icon.png") } : {};
 const { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates } = require("./platform");
-const { LocalPostgres, binDir } = require("./postgres");
+const { LocalPostgres, binDir, VERSION_PACKAGE } = require("./postgres");
+const { upgradeIfNeeded } = require("./pg-upgrade");
 
 let API_PORT = Number(process.env.INVEST_API_PORT || 28418); // trocada por uma livre se estiver ocupada
 let DB_PORT = Number(process.env.INVEST_DB_PORT || 25441); // trocada por uma livre se estiver ocupada
@@ -243,6 +244,7 @@ let databaseUp = null;
 
 async function startDatabase(log = () => {}) {
   databaseUp ??= (async () => {
+    await upgradeDatabase(log);
     const fresh = !postgres.initialised;
     if (fresh) log("Criando o banco de dados…");
     if (!(await postgres.runningPort()) && (await portBusy(DB_PORT))) DB_PORT = await freePort();
@@ -267,6 +269,25 @@ async function startDatabase(log = () => {}) {
     databaseUp = null;
     throw error;
   }
+}
+
+/** App com uma versão maior nova do Postgres e dados da anterior: os dados vão para um cluster novo (src/pg-upgrade.js).
+ * A cópia usa o analyzer, que já está instalado sempre que há dados. */
+async function upgradeDatabase(log) {
+  await upgradeIfNeeded(postgres, {
+    pkg: VERSION_PACKAGE(process.platform, process.arch),
+    workDir: data("tmp"),
+    port: freePort,
+    startNew: async () => {
+      DB_PORT = await postgres.start(await freePort());
+      databaseStarted = true;
+    },
+    copy: (url) => {
+      if (!fs.existsSync(venvBin())) throw new Error("o ambiente Python do app não está instalado");
+      return run(venvBin(), ["db-import", "--from", url], { onLine: log });
+    },
+    log,
+  });
 }
 
 /** Quem já usava o app tinha o banco no Docker: na primeira abertura desta versão, os dados vêm para o banco
@@ -294,14 +315,19 @@ async function importFromDocker(log) {
   log("Dados trazidos. O Docker não é mais usado pelo app; o banco antigo continua lá, se quiser conferir.");
 }
 
-async function install(log) {
+/** Banco, Python e bibliotecas. `progress` recebe cada etapa ({ id, state, detail }) para a tela de instalação. */
+async function install(log, progress = () => {}) {
   syncRuntime();
+  progress({ id: "python", state: "working", detail: "a primeira vez baixa alguns GB; pode levar uns minutos" });
   log("Instalando Python 3.13 e bibliotecas (a primeira vez baixa alguns GB)…");
   // --compile-bytecode: compila as bibliotecas já aqui, e a primeira abertura não espera por isso
   await run("uv", ["sync", "--frozen", "--no-dev", "--compile-bytecode", "--python", "3.13", "--extra", "ai", "--extra", "browser",
     "--project", runtime("analyzer")], { onLine: log });
+  progress({ id: "python", state: "ok" });
+  progress({ id: "database", state: "working", detail: "criando o banco no seu computador" });
   await startDatabase(log);
-  await ensureBrowser(log);
+  progress({ id: "database", state: "ok" });
+  await ensureBrowser(log, progress);
   // a IA não segura a instalação: o modelo local (alguns GB) baixa em segundo plano com o app já aberto
   fs.writeFileSync(installedFlag(), JSON.stringify({ version: app.getVersion(), at: new Date().toISOString() }));
   log("Instalação concluída.");
@@ -336,15 +362,15 @@ async function ensurePrereq(id, log, progress) {
   progress({ id, state: "ok" });
 }
 
-/** Primeira abertura: instala tudo o que falta e abre o app, sem botões. */
-async function autoSetup(log, progress) {
+/** Instala tudo o que falta, sem botões. Na primeira abertura já abre o app no fim; ao reinstalar pela
+ * configuração (`open: false`), só instala. */
+async function autoSetup(log, progress, { open = true } = {}) {
   for (const id of Object.keys(PREREQS)) {
     if (id === "ollama") continue;  // vem depois, em segundo plano
     await ensurePrereq(id, log, progress);
   }
-  progress({ id: "install", state: "working", detail: "banco, Python e bibliotecas (a primeira vez baixa alguns GB)…" });
-  await install(log);
-  progress({ id: "install", state: "ok" });
+  await install(log, progress);
+  if (!open) return;
   progress({ id: "open", state: "working", detail: "abrindo…" });
   await openDashboard();
 }
@@ -387,12 +413,15 @@ async function ensureOptional() {
 
 /** O browser-use lê sites que dependem de JavaScript com um Chrome. Sem nenhum no sistema, baixa um Chromium
  * só para o app (na pasta do usuário, sem senha). Falhar aqui não impede o resto. */
-async function ensureBrowser(log) {
-  if (browserCandidates().some((p) => fs.existsSync(p))) return;
+async function ensureBrowser(log, progress = () => {}) {
+  if (browserCandidates().some((p) => fs.existsSync(p))) return progress({ id: "browser", state: "ok", detail: "usa o navegador que já está no computador" });
+  progress({ id: "browser", state: "working", detail: "baixando um Chromium só para o app" });
   log("Nenhum Chrome encontrado: baixando um Chromium para ler sites que dependem de JavaScript…");
   try {
     await run("uvx", ["playwright", "install", "chromium"], { onLine: log });
+    progress({ id: "browser", state: "ok" });
   } catch (error) {
+    progress({ id: "browser", state: "skipped", detail: "não baixou; só a leitura de alguns sites fica de fora" });
     log(`Aviso: não consegui baixar o Chromium (${error.message.slice(-200)}). Só a leitura de alguns sites fica de fora.`
       + (process.platform === "linux" ? " No Linux, instalar o chromium pelo gerenciador de pacotes resolve." : ""));
   }
@@ -518,7 +547,7 @@ function lockPermissions() {
 
 function showSetup() {
   if (setupWin) return setupWin.focus();
-  setupWin = new BrowserWindow({ width: 760, height: 860, title: "Configuração", ...WINDOW_ICON,
+  setupWin = new BrowserWindow({ width: 980, height: 820, minWidth: 420, minHeight: 520, title: "Configuração", ...WINDOW_ICON,
     webPreferences: { preload: path.join(__dirname, "preload.js") } });
   lockNavigation(setupWin, "file://");
   setupWin.loadFile(path.join(__dirname, "setup.html"));
@@ -630,7 +659,7 @@ handle("state", async () => ({
   hasCloudAi: Boolean(cloudProvider()),
   keys: Object.fromEntries(SECRET_KEYS.map((k) => [k, Boolean(readSecrets()[k])])),
 }));
-handle("install", (_, log) => install(log));
+handle("install", (_, log, progress) => autoSetup(log, progress, { open: false }));
 handle("auto", (_, log, progress) => autoSetup(log, progress));
 handle("keys", (values) => writeSecrets(values ?? {}));
 handle("check", async () => {
