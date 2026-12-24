@@ -2,16 +2,17 @@
 """Sobe a versão do projeto em todos os arquivos que a guardam.
 
 Uso:
-  bump-version.py --hook            chamado pelo .githooks/post-commit
+  bump-version.py --build           chamado pelo build dos instaladores
   bump-version.py minor|patch       sobe à mão, só na cópia de trabalho
 
-Regra (o major nunca muda):
-  fix: ...        -> patch   0.2.0 -> 0.2.1
+A versão só muda no build, não a cada commit. Regra (o major nunca muda),
+olhando os commits desde a última tag vX.Y.Z:
+  só fix: ...     -> patch   0.2.0 -> 0.2.1
   qualquer outro  -> minor   0.2.1 -> 0.3.0
 
-No modo --hook, o commit que acabou de ser feito é refeito (amend) já com a
-versão nova e ganha a tag vX.Y.Z. Amend, rebase, cherry-pick e revert não
-sobem versão. Para pular uma vez: SKIP_VERSION_BUMP=1 git commit ...
+No modo --build sai um commit "chore: versão X.Y.Z" só com os arquivos da
+versão, e a tag vX.Y.Z. Sem commit novo desde a última tag, nada muda (gerar
+mac e win em seguida dá a mesma versão). Para pular: SKIP_VERSION_BUMP=1
 """
 import os
 import re
@@ -88,73 +89,45 @@ def manual(kind: str) -> None:
     print(new)
 
 
-def hook() -> None:
+def build() -> None:
+    """Sobe a versão antes de gerar os instaladores: commit "chore: versão X.Y.Z" só com os arquivos da versão, e tag.
+
+    Sem commit novo desde a última tag (outro alvo do mesmo build, ou build repetido) a versão fica como está.
+    """
     if os.environ.get("SKIP_VERSION_BUMP"):
         return
-    # Só commits novos: "commit:", "commit (initial):", "commit (merge):".
-    # Amend, rebase, cherry-pick e revert deixam outro texto no reflog.
-    action = git("reflog", "-1", "--format=%gs", "HEAD", check=False)
-    if not re.match(r"commit( \((initial|merge)\))?:", action):
+    if subprocess.run(["git", "rev-parse", "--git-dir"], cwd=ROOT, capture_output=True).returncode != 0:
+        return  # fora de um repositório git (código baixado em .zip): gera com a versão que está
+
+    def read(rel):
+        p = ROOT / rel
+        return p.read_text() if p.exists() else None
+
+    current = version_from(read)
+    last = git("describe", "--tags", "--abbrev=0", "--match", "v*", check=False).strip()
+    if last and not git("rev-list", f"{last}..HEAD").strip():
+        print(f"versão {current} (sem commit novo desde {last})")
         return
 
-    def head_blob(rel):
-        r = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=ROOT, capture_output=True, text=True)
-        return r.stdout if r.returncode == 0 else None
+    files = [rel for rel in TARGETS if (ROOT / rel).exists()]
+    dirty = git("status", "--porcelain", "--", *files).strip()
+    if dirty:
+        raise SystemExit(f"Commite antes de gerar: há mudanças em arquivos da versão\n{dirty}")
 
-    subject = git("log", "-1", "--format=%s")
-    kind = "patch" if PATCH_RE.match(subject) else "minor"
-    new = bump(version_from(head_blob), kind)
-
-    # 1. blobs novos, a partir do conteúdo do HEAD (não da cópia de trabalho)
-    entries = {}
-    for rel in TARGETS:
-        old = head_blob(rel)
-        if old is None and rel != "VERSION":
-            continue
-        sha = git("hash-object", "-w", "--stdin", input=rewrite(rel, old or "", new)).strip()
-        entries[rel] = (sha, git("rev-parse", f"HEAD:{rel}", check=False).strip() if old is not None else None)
-
-    # 2. árvore nova num índice temporário, sem tocar no índice do usuário
-    tmp_index = str(Path(git("rev-parse", "--git-dir").strip()).resolve() / "index.bump")
-    env = {"GIT_INDEX_FILE": tmp_index}
-    try:
-        git("read-tree", "HEAD", env=env)
-        for rel, (sha, _) in entries.items():
-            git("update-index", "--add", "--cacheinfo", f"100644,{sha},{rel}", env=env)
-        tree = git("write-tree", env=env).strip()
-    finally:
-        Path(tmp_index).unlink(missing_ok=True)
-
-    # 3. refaz o commit com a mesma mensagem, autor e pais
-    head = git("rev-parse", "HEAD").strip()
-    raw = git("cat-file", "commit", head)
-    message = raw.split("\n\n", 1)[1] if "\n\n" in raw else ""
-    name, email, date = git("log", "-1", "--format=%an%x00%ae%x00%ad", "--date=raw").split("\x00")
-    parents = [a for p in git("rev-parse", "HEAD^@").split() for a in ("-p", p)]
-    commit = git(
-        "commit-tree", tree, *parents, input=message,
-        env={"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": date.strip()},
-    ).strip()
-    git("update-ref", "-m", f"commit (amend): versão {new}", "HEAD", commit, head)
-
-    # 4. índice e cópia de trabalho acompanham (sem engolir mudanças não commitadas)
-    for rel, (sha, old_sha) in entries.items():
-        staged = git("ls-files", "-s", "--", rel).split()
-        if not staged or staged[1] == old_sha:
-            git("update-index", "--add", "--cacheinfo", f"100644,{sha},{rel}")
-        p = ROOT / rel
-        if p.exists() or rel == "VERSION":
-            p.write_text(rewrite(rel, p.read_text() if p.exists() else "", new))
-
-    if not git("tag", "-l", f"v{new}").strip():
-        git("tag", f"v{new}")
-    print(f"versão {new} ({kind})")
+    subjects = git("log", "--format=%s", f"{last}..HEAD" if last else "HEAD").splitlines()
+    kind = "patch" if subjects and all(PATCH_RE.match(s) for s in subjects) else "minor"
+    new = bump(current, kind)
+    for rel in files:
+        (ROOT / rel).write_text(rewrite(rel, read(rel) or "", new))
+    git("commit", "-q", "-m", f"chore: versão {new}", "--", *files)
+    git("tag", f"v{new}")
+    print(f"versão {new} ({kind}, {len(subjects)} commits desde {last or 'o início'})")
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if args == ["--hook"]:
-        hook()
+    if args == ["--build"]:
+        build()
     elif len(args) == 1 and args[0] in ("minor", "patch"):
         manual(args[0])
     else:

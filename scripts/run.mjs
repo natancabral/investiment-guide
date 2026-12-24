@@ -64,7 +64,10 @@ function build(wanted) {
   const targets = wanted.length ? wanted : all.filter((t) => HOSTS[t].includes(process.platform));
   prepare();
   if (targets.includes("rpm")) ensureRpm();
+  // a versão só sobe aqui, antes do dashboard, para o app já mostrar a nova
+  run(has("python3") ? "python3" : "python", [path.join("scripts", "bump-version.py"), "--build"]);
   run("npm", ["run", "build"], DASHBOARD);
+  run("npm", ["run", "postgres"], DESKTOP);
   for (const target of targets)
     run("npx", ["--no", "--", "electron-builder", ...ARGS[target], "--publish", "never"], DESKTOP);
   console.log(`\n✓ Pronto: ${targets.join(", ")} em desktop/release/`);
