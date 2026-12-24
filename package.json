@@ -1,6 +1,6 @@
 {
   "name": "investiment-guide",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "description": "Acompanhamento local de investimentos (análise educacional)",
   "engines": {
