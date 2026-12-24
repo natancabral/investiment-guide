@@ -47,6 +47,8 @@ function start() {
 }
 
 const HOSTS = { mac: ["darwin"], win: ["darwin", "win32"], deb: ["darwin", "linux"], rpm: ["darwin", "linux"] };
+// binários do Postgres embutido de cada instalador (os-arch como o electron-builder chama)
+const POSTGRES = { mac: ["mac-arm64", "mac-x64"], win: ["win-x64"], deb: ["linux-x64"], rpm: ["linux-x64"] };
 const ARGS = { mac: ["--mac"], win: ["--win", "--x64"], deb: ["--linux", "deb", "--x64"], rpm: ["--linux", "rpm", "--x64"] };
 
 function ensureRpm() {
@@ -67,7 +69,7 @@ function build(wanted) {
   // a versão só sobe aqui, antes do dashboard, para o app já mostrar a nova
   run(has("python3") ? "python3" : "python", [path.join("scripts", "bump-version.py"), "--build"]);
   run("npm", ["run", "build"], DASHBOARD);
-  run("npm", ["run", "postgres"], DESKTOP);
+  run("npm", ["run", "postgres", "--", ...new Set(targets.flatMap((t) => POSTGRES[t]))], DESKTOP);
   for (const target of targets)
     run("npx", ["--no", "--", "electron-builder", ...ARGS[target], "--publish", "never"], DESKTOP);
   console.log(`\n✓ Pronto: ${targets.join(", ")} em desktop/release/`);

@@ -10,10 +10,10 @@
     "start": "npm run dashboard && electron .",
     "test": "node --test test/*.test.js",
     "dist": "npm run build:mac",
-    "build:mac": "npm run bump && npm run dashboard && npm run postgres && electron-builder --mac",
-    "build:win": "npm run bump && npm run dashboard && npm run postgres && electron-builder --win --x64",
-    "build:deb": "npm run bump && npm run dashboard && npm run postgres && electron-builder --linux deb --x64",
-    "build:rpm": "npm run bump && npm run dashboard && npm run postgres && electron-builder --linux rpm --x64",
+    "build:mac": "npm run bump && npm run dashboard && npm run postgres -- mac-arm64 mac-x64 && electron-builder --mac",
+    "build:win": "npm run bump && npm run dashboard && npm run postgres -- win-x64 && electron-builder --win --x64",
+    "build:deb": "npm run bump && npm run dashboard && npm run postgres -- linux-x64 && electron-builder --linux deb --x64",
+    "build:rpm": "npm run bump && npm run dashboard && npm run postgres -- linux-x64 && electron-builder --linux rpm --x64",
     "postgres": "node scripts/postgres-binaries.js",
     "bump": "python3 ../scripts/bump-version.py --build"
   },
@@ -67,7 +67,7 @@
         "to": "runtime/dashboard"
       },
       {
-        "from": "build/postgres",
+        "from": "build/postgres/${os}-${arch}",
         "to": "postgres"
       }
     ],
