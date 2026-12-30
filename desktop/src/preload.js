@@ -8,5 +8,4 @@ contextBridge.exposeInMainWorld("invest", {
   mailRemove: call("mail:remove"), open: call("open"), auto: call("auto"),
   onLog: (fn) => ipcRenderer.on("log", (_, line) => fn(line)),
   onProgress: (fn) => ipcRenderer.on("progress", (_, msg) => fn(msg)),
-  openSetup: () => ipcRenderer.invoke("splash:setup"),
 });

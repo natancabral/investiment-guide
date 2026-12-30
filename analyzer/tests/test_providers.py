@@ -62,6 +62,8 @@ def test_ollama_host_avoids_windows_localhost(monkeypatch):
     assert providers.ollama_host() == "http://127.0.0.1:11434"
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://[::1]:11434")
     assert providers.ollama_host() == "http://127.0.0.1:11434"
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://localhost.lan:11434")
+    assert providers.ollama_host() == "http://localhost.lan:11434"
 
 
 def test_without_any_ai_nothing_is_configured(monkeypatch, tmp_path):
@@ -80,3 +82,24 @@ def test_enrich_waits_without_ai(monkeypatch):
     monkeypatch.setattr(pipeline, "any_configured", lambda task: False)
     monkeypatch.setattr(pipeline.db, "fetch_all", lambda *a, **k: (_ for _ in ()).throw(AssertionError("não deve ler a fila")))
     assert pipeline.enrich_pending() == 0
+
+
+def test_api_opens_without_any_ai(monkeypatch, tmp_path):
+    """Sem Ollama e sem chave a API sobe e responde: a IA se configura depois, com o app aberto."""
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from analyzer.api import app as api
+
+    monkeypatch.setattr(config, "SECRETS_FILE", tmp_path / "secrets.json")
+    for key in providers.CLOUD_KEYS.values():
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:9")  # porta fechada: Ollama fora do ar
+    with TestClient(api.create_app(with_scheduler=False)) as client:
+        assert client.get("/api/health").status_code == 200
+        started = time.monotonic()
+        status = client.get("/api/llm/status").json()
+        assert time.monotonic() - started < 5
+    assert not any(v.get("available") for v in status.values() if isinstance(v, dict))
+    assert not providers.any_configured("news")

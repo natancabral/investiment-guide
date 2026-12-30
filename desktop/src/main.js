@@ -509,8 +509,9 @@ async function stopOrphans() {
 async function startServer() {
   await stopServer();
   await stopOrphans();
-  // Ollama é opcional: se o comando travar, o app abre mesmo assim e a IA fica para depois
-  ollamaMissing = !(await Promise.race([PREREQS.ollama.installed(), sleep(4000).then(() => false)]));
+  // Ollama é opcional: se o comando travar, o app abre mesmo assim; lento não é ausente, então mantém o que já se sabia
+  const ollama = await Promise.race([PREREQS.ollama.installed(), sleep(4000).then(() => null)]);
+  if (ollama !== null) ollamaMissing = !ollama;
   if (await portBusy(API_PORT)) {
     // outro programa (ex.: a API de desenvolvimento) já usa a porta: sobe numa livre, sem aviso
     API_PORT = await freePort();
@@ -638,7 +639,7 @@ async function boot() {
   if (!isInstalled()) return showSetup();
   const splash = new BrowserWindow({ width: 420, height: 340, frame: false, resizable: false, show: false,
     backgroundColor: "#431193", center: true, ...WINDOW_ICON,
-    webPreferences: { preload: path.join(__dirname, "preload.js") } });
+    webPreferences: { preload: path.join(__dirname, "splash-preload.js") } });
   splash.once("ready-to-show", () => !splash.isDestroyed() && splash.show());
   splash.loadFile(path.join(__dirname, "splash.html"));
   try {

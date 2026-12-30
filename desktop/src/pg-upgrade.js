@@ -32,16 +32,16 @@ function dataMajor(dataDir) {
   }
 }
 
-function run(cmd, args) {
+function run(cmd, args, { timeout = 0 } = {}) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { windowsHide: true, timeout: 15000 }, (error, stdout, stderr) =>
+    execFile(cmd, args, { windowsHide: true, timeout }, (error, stdout, stderr) =>
       (error ? reject(new Error(`${path.basename(cmd)}: ${(stderr || error.message).trim().slice(-400)}`)) : resolve(stdout)));
   });
 }
 
 /** Versão maior dos binários (postgres -V). */
 async function binMajor(pg) {
-  return majorOf(await run(pg.exe("postgres"), ["-V"]));
+  return majorOf(await run(pg.exe("postgres"), ["-V"], { timeout: 15000 }));
 }
 
 /** Ordena versões do npm: números primeiro, depois a final antes das prévias (beta.20 > beta.19). */
@@ -107,7 +107,7 @@ async function downloadBinaries({ pkg, major, dir, fetchImpl = fetch, log = () =
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "package.tgz");
   fs.writeFileSync(file, buffer);
-  await run("tar", ["-xzf", file, "-C", dir]);  // há tar no macOS, no Linux e no Windows 10+
+  await run("tar", ["-xzf", file, "-C", dir]);  // sem prazo: num disco lento extrair leva mais que segundos; há tar no macOS, no Linux e no Windows 10+
   fs.rmSync(file);
   const root = path.join(dir, "package");
   hydrateSymlinks(root);

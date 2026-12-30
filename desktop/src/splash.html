@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'self'">
 <style>
   html, body { margin: 0; height: 100%; }
   body {
@@ -30,7 +30,5 @@
   <div class="bar" role="progressbar" aria-label="Carregando"></div>
   <p>Iniciando banco de dados e serviços…</p>
   <button type="button" id="setup">Configuração e chaves</button>
-  <script>
-    document.getElementById("setup").onclick = () => window.invest.openSetup();
-  </script>
+  <script src="splash.js"></script>
 </body>

@@ -37,7 +37,13 @@ def ollama_host() -> str:
     """No Windows, localhost costuma ir para ::1 e a conexão pode ficar pendurada se o Ollama não está no ar."""
     cfg = app_config()["llm"]["ollama"]
     host = env("OLLAMA_BASE_URL") or cfg["base_url"]
-    return host.replace("://localhost", "://127.0.0.1").replace("://[::1]", "://127.0.0.1")
+    from urllib.parse import urlsplit
+
+    url = urlsplit(host)
+    if url.hostname not in ("localhost", "::1"):
+        return host  # só troca o nome exato: localhost.algo ou outro servidor ficam como estão
+    port = f":{url.port}" if url.port else ""
+    return url._replace(netloc=f"127.0.0.1{port}").geturl()
 
 
 class OllamaProvider:
