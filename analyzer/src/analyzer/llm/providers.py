@@ -33,15 +33,21 @@ class LLMProvider(Protocol):
     def write(self, system: str, prompt: str) -> str: ...
 
 
+def ollama_host() -> str:
+    """No Windows, localhost costuma ir para ::1 e a conexão pode ficar pendurada se o Ollama não está no ar."""
+    cfg = app_config()["llm"]["ollama"]
+    host = env("OLLAMA_BASE_URL") or cfg["base_url"]
+    return host.replace("://localhost", "://127.0.0.1").replace("://[::1]", "://127.0.0.1")
+
+
 class OllamaProvider:
     name = "ollama"
 
     def __init__(self, model: str | None = None):
         import ollama
 
-        cfg = app_config()["llm"]["ollama"]
         self.model = model or llm_model("ollama")
-        self.client = ollama.Client(host=env("OLLAMA_BASE_URL") or cfg["base_url"])
+        self.client = ollama.Client(host=ollama_host())
 
     def _need_mb(self) -> float:
         """Memória que o modelo vai ocupar ao carregar; zero se já estiver carregado no Ollama."""
@@ -82,7 +88,9 @@ class OllamaProvider:
 
     def available(self) -> bool:
         try:
-            names = {m.model for m in self.client.list().models}
+            import ollama
+
+            names = {m.model for m in ollama.Client(host=ollama_host(), timeout=2.0).list().models}
             return self.model in names
         except Exception:
             return False

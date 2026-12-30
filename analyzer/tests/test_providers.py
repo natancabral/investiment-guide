@@ -56,6 +56,14 @@ def test_plan_queue_follows_digest_until_chosen(monkeypatch):
     assert providers.provider_for("video_long").names == ["claude", "ollama"]
 
 
+def test_ollama_host_avoids_windows_localhost(monkeypatch):
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    monkeypatch.setattr(providers, "app_config", lambda: {"llm": {"ollama": {"base_url": "http://localhost:11434"}}})
+    assert providers.ollama_host() == "http://127.0.0.1:11434"
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://[::1]:11434")
+    assert providers.ollama_host() == "http://127.0.0.1:11434"
+
+
 def test_without_any_ai_nothing_is_configured(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "SECRETS_FILE", tmp_path / "secrets.json")
     for key in providers.CLOUD_KEYS.values():

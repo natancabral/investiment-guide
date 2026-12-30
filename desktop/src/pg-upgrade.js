@@ -34,7 +34,7 @@ function dataMajor(dataDir) {
 
 function run(cmd, args) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { windowsHide: true }, (error, stdout, stderr) =>
+    execFile(cmd, args, { windowsHide: true, timeout: 15000 }, (error, stdout, stderr) =>
       (error ? reject(new Error(`${path.basename(cmd)}: ${(stderr || error.message).trim().slice(-400)}`)) : resolve(stdout)));
   });
 }

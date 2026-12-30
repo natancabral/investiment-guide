@@ -9,7 +9,7 @@ schedule:
 llm:
   provider: ollama                   # ollama | claude | auto
   ollama:
-    base_url: http://localhost:11434
+    base_url: http://127.0.0.1:11434
     model: gemma3:4b                 # já instalado; recomendado depois: qwen3:8b
     embed_model: bge-m3
   claude:

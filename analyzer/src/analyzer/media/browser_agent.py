@@ -21,7 +21,7 @@ from urllib.parse import urljoin, urlparse
 from pydantic import BaseModel
 
 from analyzer import db
-from analyzer.config import app_config, env, llm_model, llm_priority, secret, sources_config
+from analyzer.config import llm_model, llm_priority, secret, sources_config
 from analyzer.market.http import get
 
 log = logging.getLogger(__name__)
@@ -71,8 +71,9 @@ def _browser_llm():
         return ChatAnthropic(model=llm_model("claude"), api_key=secret("ANTHROPIC_API_KEY"))
     from browser_use.llm.ollama.chat import ChatOllama
 
-    cfg = app_config()["llm"]["ollama"]
-    return ChatOllama(model=llm_model("ollama"), host=env("OLLAMA_BASE_URL") or cfg["base_url"])
+    from analyzer.llm.providers import ollama_host
+
+    return ChatOllama(model=llm_model("ollama"), host=ollama_host())
 
 
 def _downloaded_chromium() -> str | None:

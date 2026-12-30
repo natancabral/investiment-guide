@@ -1328,8 +1328,14 @@ def llm_status() -> dict:
         from analyzer.llm.providers import OllamaProvider
 
         o = OllamaProvider()
-        out["ollama"] = {"model": o.model, "available": o.available(),
-                         "installed": [m.model for m in o.client.list().models]}
+        available = o.available()
+        installed = []
+        if available:
+            try:
+                installed = [m.model for m in o.client.list().models]
+            except Exception:
+                installed = []
+        out["ollama"] = {"model": o.model, "available": available, "installed": installed}
     except Exception as exc:
         out["ollama"] = {"available": False, "error": str(exc)}
     try:

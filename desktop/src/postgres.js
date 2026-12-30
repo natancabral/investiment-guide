@@ -14,15 +14,26 @@ function binDir({ packaged, resourcesPath, platform = process.platform, arch = p
   return path.join(__dirname, "..", "node_modules", VERSION_PACKAGE(platform, arch), "native", "bin");
 }
 
-function exec(cmd, args, { input, env } = {}) {
+function exec(cmd, args, { input, env, timeout = 120000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { env: { ...process.env, ...env }, windowsHide: true });
+    // pg_ctl/initdb não leem stdin e saem na hora: abrir o pipe e fechá-lo depois virava write EPIPE no app
+    const child = spawn(cmd, args, {
+      env: { ...process.env, ...env },
+      windowsHide: true,
+      timeout,
+      stdio: [input != null ? "pipe" : "ignore", "pipe", "pipe"],
+    });
     let out = "";
     child.stdout.on("data", (c) => { out += c; });
     child.stderr.on("data", (c) => { out += c; });
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, out: out.trim() }));
-    child.stdin.end(input ?? "");
+    if (!child.stdin) return;
+    // postgres --single lê o SQL e pode sair antes do fim da escrita
+    child.stdin.on("error", (error) => {
+      if (error.code !== "EPIPE" && error.code !== "ECONNRESET") reject(error);
+    });
+    child.stdin.end(input);
   });
 }
 
@@ -63,7 +74,7 @@ class LocalPostgres {
   /** Porta do servidor deste cluster se ele já estiver rodando (o app fechou sem parar o banco), senão null. */
   async runningPort() {
     if (!this.initialised) return null;
-    const status = await exec(this.exe("pg_ctl"), ["status", "-D", this.dataDir]);
+    const status = await exec(this.exe("pg_ctl"), ["status", "-D", this.dataDir], { timeout: 15000 });
     if (status.code !== 0) return null;
     try {
       return Number(fs.readFileSync(path.join(this.dataDir, "postmaster.pid"), "utf8").split(/\r?\n/)[3]) || null;
@@ -95,4 +106,4 @@ class LocalPostgres {
   }
 }
 
-module.exports = { LocalPostgres, binDir, VERSION_PACKAGE };
+module.exports = { LocalPostgres, binDir, VERSION_PACKAGE, exec };

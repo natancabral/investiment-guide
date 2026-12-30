@@ -117,7 +117,10 @@ const childEnv = () => ({
 /** Roda um comando sem shell; devolve a saída e repassa cada linha para onLine. */
 function run(cmd, args, { input, onLine, timeout, env } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { env: { ...childEnv(), ...env }, windowsHide: true, cwd: fs.existsSync(runtime()) ? runtime() : os.homedir(), timeout });
+    // sem payload o comando não lê stdin: pipe aberto + end() virava write EPIPE se o processo já tivesse saído
+    const child = spawn(cmd, args, { env: { ...childEnv(), ...env }, windowsHide: true,
+      cwd: fs.existsSync(runtime()) ? runtime() : os.homedir(), timeout,
+      stdio: [input != null ? "pipe" : "ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     const feed = (chunk, isErr) => {
@@ -130,7 +133,11 @@ function run(cmd, args, { input, onLine, timeout, env } = {}) {
     child.stderr.on("data", (c) => feed(c, true));
     child.on("error", reject);
     child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error((err || out).trim().slice(-800) || `${cmd} saiu com código ${code}`))));
-    child.stdin.end(input ?? "");
+    if (!child.stdin) return;
+    child.stdin.on("error", (error) => {
+      if (error.code !== "EPIPE" && error.code !== "ECONNRESET") reject(error);
+    });
+    child.stdin.end(input);
   });
 }
 
@@ -140,7 +147,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(check, seconds, message, everyMs = 2000) {
   const until = Date.now() + seconds * 1000;
   while (Date.now() < until) {
-    if (await check()) return;
+    const left = Math.max(1, until - Date.now());
+    // um check pendurado (fetch sem resposta, PowerShell no Windows) não pode prender a splash para sempre
+    let timer;
+    const timed = new Promise((resolve) => { timer = setTimeout(() => resolve({ timeout: true }), Math.min(8000, left)); });
+    const ran = Promise.resolve().then(check).then((ok) => ({ ok }), (error) => ({ error }));
+    const result = await Promise.race([ran, timed]);
+    clearTimeout(timer);
+    if (result.timeout) ran.catch(() => {});
+    else if (result.error) throw result.error;
+    else if (result.ok) return;
     await sleep(everyMs);
   }
   throw new Error(message);
@@ -471,7 +487,7 @@ async function orphanServers() {
   if (WINDOWS) {
     const ps = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${exe.replace(/'/g, "''")}* serve*' }`
       + " | ForEach-Object { $_.ProcessId }";
-    const out = await run("powershell", ["-NoProfile", "-Command", ps]).catch(() => "");
+    const out = await run("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 15000 }).catch(() => "");
     return out.split(/\s+/).map(Number).filter(Boolean);
   }
   const out = await run("ps", ["-Ao", "pid=,args="]).catch(() => "");
@@ -493,7 +509,8 @@ async function stopOrphans() {
 async function startServer() {
   await stopServer();
   await stopOrphans();
-  ollamaMissing = !(await PREREQS.ollama.installed());
+  // Ollama é opcional: se o comando travar, o app abre mesmo assim e a IA fica para depois
+  ollamaMissing = !(await Promise.race([PREREQS.ollama.installed(), sleep(4000).then(() => false)]));
   if (await portBusy(API_PORT)) {
     // outro programa (ex.: a API de desenvolvimento) já usa a porta: sobe numa livre, sem aviso
     API_PORT = await freePort();
@@ -512,7 +529,7 @@ async function startServer() {
   child.on("exit", () => { exited = true; if (server === child) server = null; });
   await waitFor(async () => {
     if (exited) throw new Error(`O serviço parou ao subir. Veja ${data("logs", "analyzer.log")}`);
-    return fetch(`${API}/api/health`).then((r) => r.ok, () => false);
+    return fetch(`${API}/api/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
   }, 90, "A API não respondeu a tempo.", 250);
 }
 
@@ -545,13 +562,18 @@ function lockPermissions() {
   ses.setDevicePermissionHandler(() => false);
 }
 
-function showSetup() {
-  if (setupWin) return setupWin.focus();
+function showSetup(hash) {
+  if (setupWin) {
+    setupWin.focus();
+    if (hash) setupWin.webContents.executeJavaScript(`location.hash=${JSON.stringify(hash)}`).catch(() => {});
+    return setupWin;
+  }
   setupWin = new BrowserWindow({ width: 980, height: 820, minWidth: 420, minHeight: 520, title: "Configuração", ...WINDOW_ICON,
     webPreferences: { preload: path.join(__dirname, "preload.js") } });
   lockNavigation(setupWin, "file://");
-  setupWin.loadFile(path.join(__dirname, "setup.html"));
+  setupWin.loadFile(path.join(__dirname, "setup.html"), hash ? { hash } : undefined);
   setupWin.on("closed", () => { setupWin = null; });
+  return setupWin;
 }
 
 /** Tempo de cada fase da abertura, em logs/abertura.log: mostra onde a espera está. */
@@ -614,8 +636,9 @@ async function stopOllama() {
 
 async function boot() {
   if (!isInstalled()) return showSetup();
-  const splash = new BrowserWindow({ width: 420, height: 300, frame: false, resizable: false, show: false,
-    backgroundColor: "#431193", center: true, ...WINDOW_ICON });
+  const splash = new BrowserWindow({ width: 420, height: 340, frame: false, resizable: false, show: false,
+    backgroundColor: "#431193", center: true, ...WINDOW_ICON,
+    webPreferences: { preload: path.join(__dirname, "preload.js") } });
   splash.once("ready-to-show", () => !splash.isDestroyed() && splash.show());
   splash.loadFile(path.join(__dirname, "splash.html"));
   try {
@@ -623,7 +646,7 @@ async function boot() {
   } catch (error) {
     // fechar o app durante a abertura aborta o carregamento (ERR_ABORTED): não é erro, é só sair
     if (quitting) return;
-    showSetup();
+    showSetup("chaves");
     dialog.showErrorBox("Não foi possível abrir", error.message);
   } finally {
     if (!splash.isDestroyed()) splash.destroy();
@@ -677,6 +700,9 @@ handle("mail:outlook", (_, log) => mail("add-outlook", null, (line) => {
   if (/^https:\/\/([\w-]+\.)*(microsoft|microsoftonline|live)\.com\//.test(msg.url)) shell.openExternal(msg.url);
 }));
 handle("open", openDashboard);
+ipcMain.handle("splash:setup", (event) => {
+  if (event.sender.getURL().startsWith("file:") && event.sender.getURL().includes("splash.html")) showSetup("chaves");
+});
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -686,7 +712,7 @@ else {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: app.name, submenu: [
         { role: "about" },
-        { label: "Configuração…", accelerator: "CmdOrCtrl+,", click: showSetup },
+        { label: "Configuração…", accelerator: "CmdOrCtrl+,", click: () => showSetup() },
         { label: "Abrir pasta de dados e logs", click: () => shell.openPath(app.getPath("userData")) },
         { type: "separator" }, ...(process.platform === "darwin" ? [{ role: "hide" }] : []), { role: "quit" },
       ] },
