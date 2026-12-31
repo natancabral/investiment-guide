@@ -56,3 +56,27 @@ test("fechar o Ollama que o app abriu", () => {
   assert.equal(stopCommand("ollama", "linux"), null);  // no Linux o app encerra o próprio `ollama serve`
   assert.equal(stopCommand("docker", "darwin"), null); // o Docker fica aberto
 });
+
+test("winget instala só para o usuário primeiro; o da máquina toda fica por último", () => {
+  for (const id of ["uv", "deno", "ollama"]) {
+    const cmds = installCommands(id, "win32", { arch: "x64", home: "C:\\Users\\a" });
+    assert.deepEqual(cmds[0][1].slice(-4, -2), ["--scope", "user"], id);
+    const last = cmds[cmds.length - 1];
+    assert.equal(last[0], "winget", id);
+    assert.ok(!last[1].includes("--scope"), id);
+    assert.ok(cmds.length >= 3, id);
+  }
+});
+
+test("caminho longo: só no Windows, e só quando a pasta do app come a folga das bibliotecas", () => {
+  const { longPathRisk, isLongPathError, longPathAdvice } = require("../src/platform");
+  const short = "C:\\Users\\ana\\AppData\\Roaming\\Investiment Guide\\runtime\\analyzer\\.venv";
+  const long = `C:\\Users\\${"maria.fernanda.oliveira.de.souza".repeat(2)}\\OneDrive - Empresa Muito Grande Ltda\\AppData\\Roaming\\Investiment Guide\\runtime\\analyzer\\.venv`;
+  assert.equal(longPathRisk(short, "win32"), null);
+  assert.ok(longPathRisk(long, "win32") < 150);
+  assert.equal(longPathRisk(long, "darwin"), null);
+  assert.ok(isLongPathError("error: failed to write file: O nome do arquivo ou a extensão é muito grande. (os error 206)"));
+  assert.ok(isLongPathError("OSError: [WinError 206] The filename or extension is too long"));
+  assert.ok(!isLongPathError("error: Failed to download distribution (network)"));
+  assert.match(longPathAdvice(long), /LongPathsEnabled -Value 1/);
+});

@@ -6,7 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 // No Linux a janela só mostra ícone se receber um (macOS e Windows usam o do executável)
 const WINDOW_ICON = process.platform === "linux" ? { icon: path.join(__dirname, "icon.png") } : {};
-const { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates } = require("./platform");
+const { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates,
+  longPathRisk, isLongPathError, longPathAdvice } = require("./platform");
 const { LocalPostgres, binDir, VERSION_PACKAGE } = require("./postgres");
 const { upgradeIfNeeded } = require("./pg-upgrade");
 const { createLog, readLog, LOG_FILES } = require("./applog");
@@ -24,6 +25,8 @@ const CLOUD_AI = { claude: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openro
 // pasta de dados separada, para testar uma instalação do zero sem tocar na de verdade
 if (process.env.INVEST_USER_DATA) app.setPath("userData", process.env.INVEST_USER_DATA);
 const WINDOWS = process.platform === "win32";
+// Windows: o mesmo id do atalho que o instalador cria; sem ele a barra de tarefas e as notificações não agrupam o app
+if (WINDOWS) app.setAppUserModelId("dev.investguide.desktop");
 process.env.PATH = [process.env.PATH, ...extraPaths()].join(path.delimiter);
 
 let win = null;
@@ -367,9 +370,18 @@ async function install(log, progress = () => {}) {
   syncRuntime();
   progress({ id: "python", state: "working", detail: "a primeira vez baixa alguns GB; pode levar uns minutos" });
   log("Instalando Python 3.13 e bibliotecas (a primeira vez baixa alguns GB)…");
+  const venv = runtime("analyzer", ".venv");
+  const budget = longPathRisk(venv);
+  if (budget !== null && !(await longPathsEnabled())) {
+    applog.warn(`caminho da pasta do app longo (sobram ${budget} caracteres) e caminhos longos desligados no Windows`);
+    log("Aviso: a pasta do app tem um caminho longo e o Windows está com caminhos longos desligados; se a instalação falhar, siga a instrução que aparecer.");
+  }
   // --compile-bytecode: compila as bibliotecas já aqui, e a primeira abertura não espera por isso
   await run("uv", ["sync", "--frozen", "--no-dev", "--compile-bytecode", "--python", "3.13", "--extra", "ai", "--extra", "browser",
-    "--project", runtime("analyzer")], { onLine: log });
+    "--project", runtime("analyzer")], { onLine: log }).catch((error) => {
+    if (WINDOWS && isLongPathError(error.message)) throw new Error(longPathAdvice(venv));
+    throw error;
+  });
   progress({ id: "python", state: "ok" });
   progress({ id: "database", state: "working", detail: "criando o banco no seu computador" });
   await startDatabase(log);
@@ -407,6 +419,13 @@ async function ensurePrereq(id, log, progress) {
     await waitForPerson(p.ready);
   }
   progress({ id, state: "ok" });
+}
+
+/** Windows: a opção LongPathsEnabled ligada aceita caminhos de mais de 260 caracteres. Sem conseguir ler, supõe desligada. */
+async function longPathsEnabled() {
+  const out = await run("reg", ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "/v", "LongPathsEnabled"],
+    { timeout: 5000 }).catch(() => "");
+  return /LongPathsEnabled\s+REG_DWORD\s+0x1\b/i.test(out);
 }
 
 /** Instala tudo o que falta, sem botões. Na primeira abertura já abre o app no fim; ao reinstalar pela

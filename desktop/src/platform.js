@@ -51,8 +51,11 @@ const fetchTo = (url, dest) => ["uv", ["run", "--no-project", "--python", "3.14"
  * Todos gravam só na pasta do usuário ou usam o gerenciador do sistema que dispensa senha (Homebrew, winget). */
 function installCommands(id, platform = process.platform, { brew = false, arch = process.arch, home = os.homedir() } = {}) {
   const out = [];
-  if (platform === "win32") out.push(["winget", ["install", "--id", PACKAGES[id].winget, "--exact", "--silent",
-    "--accept-package-agreements", "--accept-source-agreements"]]);
+  const winget = (...scope) => ["winget", ["install", "--id", PACKAGES[id].winget, "--exact", "--silent", ...scope,
+    "--accept-package-agreements", "--accept-source-agreements"]];
+  // só para o usuário: sem --scope o winget pode escolher o instalador da máquina toda, e o pedido de
+  // administrador (UAC) fica escondido atrás das janelas com --silent; a instalação parece travada
+  if (platform === "win32") out.push(winget("--scope", "user"));
   if (platform === "darwin" && brew) out.push(["brew", ["install", ...PACKAGES[id].brew]]);
   const join = platform === "win32" ? path.win32.join : path.posix.join;
   if (id === "uv") {
@@ -71,7 +74,33 @@ function installCommands(id, platform = process.platform, { brew = false, arch =
     if (platform === "linux") out.push(fetchTo(release("ollama/ollama", `ollama-linux-${arch === "arm64" ? "arm64" : "amd64"}.tar.zst`),
       join(home, ".local")));
   }
+  // último recurso: o pacote que só existe para a máquina toda (aí sim o Windows pede administrador)
+  if (platform === "win32") out.push(winget());
   return out;
+}
+
+/** Windows sem caminhos longos (o padrão) recusa caminhos de mais de 260 caracteres. As bibliotecas do Python
+ * ficam bem fundas dentro da pasta do app: com um nome de usuário longo a instalação falha sem dizer o motivo. */
+const WIN_MAX_PATH = 260;
+const DEEPEST_LIBRARY = 150; // folga para o caminho mais fundo dentro de site-packages
+
+function longPathRisk(venvDir, platform = process.platform) {
+  if (platform !== "win32") return null;
+  const budget = WIN_MAX_PATH - path.win32.join(venvDir, "Lib", "site-packages").length;
+  return budget < DEEPEST_LIBRARY ? budget : null;
+}
+
+/** Erro do Windows de caminho comprido demais, nas formas que o uv, o Python e o Windows escrevem. */
+function isLongPathError(text) {
+  return /os error 206|ERROR_FILENAME_EXCED_RANGE|filename or extension is too long|nome do arquivo ou a extensão é muito grande|path too long|WinError 206/i
+    .test(String(text));
+}
+
+function longPathAdvice(venvDir) {
+  return "O Windows recusou um caminho longo demais ao instalar as bibliotecas do Python "
+    + `(a pasta do app é ${venvDir}). Para resolver, ligue os caminhos longos do Windows: abra o PowerShell como `
+    + "administrador e rode  New-ItemProperty -Path HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem "
+    + "-Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force  e depois clique em Tentar de novo.";
 }
 
 /** O que dizer quando nenhum comando funcionou (sem internet, antivírus bloqueando…). */
@@ -122,4 +151,5 @@ function browserCandidates(platform = process.platform, env = process.env, home 
     "/snap/bin/chromium", "/usr/bin/brave-browser"];
 }
 
-module.exports = { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates };
+module.exports = { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates,
+  longPathRisk, isLongPathError, longPathAdvice };
