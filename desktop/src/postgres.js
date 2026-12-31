@@ -14,24 +14,27 @@ function binDir({ packaged, resourcesPath, platform = process.platform, arch = p
   return path.join(__dirname, "..", "node_modules", VERSION_PACKAGE(platform, arch), "native", "bin");
 }
 
-function exec(cmd, args, { input, env, timeout = 120000 } = {}) {
+/** Roda o comando e devolve o código de saída e a saída. `daemon`: o comando deixa um processo rodando (pg_ctl start).
+ * No Windows esse processo herda os pipes de stdout/stderr e o `close` só viria quando ele saísse: o app travava em
+ * "Iniciando o banco de dados…" com o banco já pronto. Então sem pipes (a saída do servidor vai para o -l) e fim no `exit`. */
+function exec(cmd, args, { input, env, timeout = 120000, daemon = false } = {}) {
   return new Promise((resolve, reject) => {
     // pg_ctl/initdb não leem stdin e saem na hora: abrir o pipe e fechá-lo depois virava write EPIPE no app
     const child = spawn(cmd, args, {
       env: { ...process.env, ...env },
       windowsHide: true,
       timeout,
-      stdio: [input != null ? "pipe" : "ignore", "pipe", "pipe"],
+      stdio: daemon ? "ignore" : [input != null ? "pipe" : "ignore", "pipe", "pipe"],
     });
     let out = "";
-    child.stdout.on("data", (c) => { out += c; });
-    child.stderr.on("data", (c) => { out += c; });
+    child.stdout?.on("data", (c) => { out += c; });
+    child.stderr?.on("data", (c) => { out += c; });
     child.on("error", reject);
-    child.on("close", (code) => resolve({ code, out: out.trim() }));
+    child.on(daemon ? "exit" : "close", (code) => resolve({ code, out: out.trim() }));
     if (!child.stdin) return;
-    // postgres --single lê o SQL e pode sair antes do fim da escrita
+    // postgres --single lê o SQL e pode sair antes do fim da escrita (no Windows o erro vem como EOF, não EPIPE)
     child.stdin.on("error", (error) => {
-      if (error.code !== "EPIPE" && error.code !== "ECONNRESET") reject(error);
+      if (!["EPIPE", "ECONNRESET", "EOF"].includes(error.code)) reject(error);
     });
     child.stdin.end(input);
   });
@@ -90,7 +93,7 @@ class LocalPostgres {
     if (running) return running;
     fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
     const r = await exec(this.exe("pg_ctl"), ["start", "-D", this.dataDir, "-w", "-t", "90", "-l", this.logFile,
-      "-o", `-p ${port} -c listen_addresses=127.0.0.1`]);
+      "-o", `-p ${port} -c listen_addresses=127.0.0.1`], { daemon: true });
     if (r.code !== 0) {
       let tail = "";
       try { tail = fs.readFileSync(this.logFile, "utf8").slice(-600); } catch { /* sem log */ }
