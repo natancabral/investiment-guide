@@ -756,9 +756,26 @@ async function stopOllama() {
   if (cmd) await run(cmd.cmd, cmd.args).catch(() => {});
 }
 
+/** A versão Intel (mac-x64) aberta num Mac com chip Apple roda pelo Rosetta: funciona, mas mais lenta. Avisa sem travar a abertura. */
+function warnIntelBuildOnAppleChip() {
+  applog.warn("versão Intel rodando pelo Rosetta num Mac com chip Apple: o certo é o instalador mac-arm64");
+  dialog.showMessageBox({
+    type: "info",
+    message: "Esta é a versão para Mac com processador Intel",
+    detail: "Seu Mac tem chip Apple (M1, M2, M3…). O app funciona assim, mas fica mais rápido com o instalador "
+      + "que termina em mac-arm64.dmg.",
+    buttons: ["Baixar a versão certa", "Continuar"],
+    defaultId: 0,
+    cancelId: 1,
+  }).then(({ response }) => {
+    if (response === 0) shell.openExternal("https://github.com/natancabral/investiment-guide/releases/latest");
+  }).catch(() => {});
+}
+
 async function boot() {
   if (!isInstalled()) { applog.info("app ainda não instalado: abrindo a configuração"); return showSetup(); }
   applog.info(`abrindo ${app.getVersion()} em ${process.platform}-${process.arch} (${os.release()}), dados em ${app.getPath("userData")}`);
+  if (process.platform === "darwin" && app.runningUnderARM64Translation) warnIntelBuildOnAppleChip();
   const splash = new BrowserWindow({ width: 420, height: 380, frame: false, resizable: false, show: false,
     backgroundColor: "#431193", center: true, ...WINDOW_ICON,
     webPreferences: { preload: path.join(__dirname, "splash-preload.js") } });

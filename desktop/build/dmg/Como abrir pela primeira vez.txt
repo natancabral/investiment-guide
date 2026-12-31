@@ -1,0 +1,20 @@
+Investiment Guide: como abrir pela primeira vez no Mac
+
+1. Arraste "Investiment Guide" para a pasta Aplicativos (Applications).
+
+2. Abra o app pela pasta Aplicativos. Na primeira vez, o macOS mostra que o app
+   não foi aberto ("Not Opened" / "Não foi aberto"), porque ele não é distribuído
+   pela App Store nem tem a assinatura paga da Apple. Clique em "Concluído" (Done).
+
+3. Abra Ajustes do Sistema > Privacidade e Segurança. Role até o fim e, ao lado
+   da mensagem sobre o "Investiment Guide", clique em "Abrir Mesmo Assim"
+   (Open Anyway). Confirme com a sua senha ou Touch ID.
+
+4. Abra o app de novo. Nas próximas vezes ele abre direto.
+
+Qual arquivo baixar
+- Mac com chip Apple (M1, M2, M3, M4...): investiment-guide-desktop-<versão>-mac-arm64.dmg
+- Mac com processador Intel: investiment-guide-desktop-<versão>-mac-x64.dmg
+Para saber qual é o seu: menu Apple > Sobre Este Mac > "Chip" (Apple) ou "Processador" (Intel).
+
+Downloads: https://github.com/natancabral/investiment-guide/releases/latest

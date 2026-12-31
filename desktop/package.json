@@ -86,6 +86,27 @@
       "identity": "-",
       "hardenedRuntime": false
     },
+    "dmg": {
+      "contents": [
+        {
+          "x": 130,
+          "y": 220,
+          "type": "file"
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        },
+        {
+          "x": 270,
+          "y": 80,
+          "type": "file",
+          "path": "build/dmg/Como abrir pela primeira vez.txt"
+        }
+      ]
+    },
     "win": {
       "icon": "build/icon.png",
       "target": [
