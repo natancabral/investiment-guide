@@ -20,7 +20,7 @@ set MT5_BRIDGE_TOKEN=troque-por-um-texto-longo-e-aleatorio
 
 Por padrão a ponte escuta só em `127.0.0.1:8765`, que serve quando o app roda no mesmo Windows. Numa máquina virtual, defina `MT5_BRIDGE_HOST=0.0.0.0` e deixe o firewall liberar a porta só para a rede local. Nunca exponha a ponte na internet.
 
-No app, em **Ajustes → Ordens → Conexões**, cadastre o endereço (por exemplo `http://192.168.0.20:8765`) e o mesmo token. Clique em conferir para ver a conta, o saldo e se ela é demo.
+No app, em **Ajustes → Conexões**, cadastre o endereço (por exemplo `http://192.168.0.20:8765`) e o mesmo token. Clique em conferir para ver a conta, o saldo e se ela é demo.
 
 ## Como funciona
 

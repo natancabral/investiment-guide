@@ -86,9 +86,9 @@ The **Action Plan** asks for your risk profile, time horizon and how much you wi
 - **History.** Every order and every step (blocked, confirmed, sent, filled, cancelled) stays in the database. Real fills go to the ledger and to "plan vs. bought".
 - **Funding.** The app never moves money. When the broker balance is short, it builds a Pix "copia e cola" code with the missing amount and the broker's Pix key, and you pay it in your bank app.
 
-Brokers: crypto uses the accounts from recurring purchases; B3 needs a Windows machine running the bridge in [`bridges/mt5`](bridges/mt5/README.md); Interactive Brokers needs TWS or IB Gateway and `uv sync --extra trading`. Start with demo or paper accounts.
+Brokers: all keys and accounts (B3 via brapi and MetaTrader 5, Interactive Brokers, Binance, Mercado Bitcoin, Pluggy) live in **Ajustes › Conexões**; crypto uses the accounts from recurring purchases; B3 needs a Windows machine running the bridge in [`bridges/mt5`](bridges/mt5/README.md); Interactive Brokers needs TWS or IB Gateway and `uv sync --extra trading`. Start with demo or paper accounts.
 
-**Open Finance (Pluggy), read-only:** in **Ajustes › Open Finance**, save the Pluggy keys and the ids of the connected institutions; the app reads the investments every day at 6:30 and keeps a new snapshot of the portfolio. **Carteira › Posições** shows the last read and a "Sincronizar agora" button.
+**Open Finance (Pluggy), read-only:** in **Ajustes › Conexões**, save the Pluggy keys and the ids of the connected institutions; the app reads the investments every day at 6:30 and keeps a new snapshot of the portfolio. **Carteira › Posições** shows the last read and a "Sincronizar agora" button.
 
 ### Market
 
