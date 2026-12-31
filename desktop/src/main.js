@@ -9,6 +9,7 @@ const WINDOW_ICON = process.platform === "linux" ? { icon: path.join(__dirname, 
 const { extraPaths, venvExecutable, installCommands, manualSteps, startCommand, stopCommand, browserCandidates } = require("./platform");
 const { LocalPostgres, binDir, VERSION_PACKAGE } = require("./postgres");
 const { upgradeIfNeeded } = require("./pg-upgrade");
+const { createLog, readLog, LOG_FILES } = require("./applog");
 
 let API_PORT = Number(process.env.INVEST_API_PORT || 28418); // trocada por uma livre se estiver ocupada
 let DB_PORT = Number(process.env.INVEST_DB_PORT || 25441); // trocada por uma livre se estiver ocupada
@@ -33,6 +34,21 @@ let databaseStarted = false; // só para o Postgres na saída se ele subiu nesta
 const startedByApp = new Map(); // requisitos que o app abriu (id → processo, ou true se abriu pelo sistema)
 
 const data = (...p) => path.join(app.getPath("userData"), ...p);
+// logs/app.log: cada fase da abertura, avisos e erros, gravados na hora (a tela de logs lê daqui)
+const applog = createLog(() => data("logs"));
+let splashWin = null;
+let logsWin = null;
+/** Fase atual da abertura: vai para o app.log e para o texto da splash. */
+function phase(text) {
+  applog.info(text);
+  if (splashWin && !splashWin.isDestroyed()) splashWin.webContents.send("splash:phase", text);
+}
+process.on("uncaughtException", (error) => {
+  applog.error(`erro não tratado: ${error?.stack || error}`);
+  // o mesmo aviso que o Electron mostraria, mas agora com o caminho dos logs
+  if (!quitting) dialog.showErrorBox("Erro no Investiment Guide", `${error?.message || error}\n\nDetalhes em Logs (menu do app ou tela de abertura).`);
+});
+process.on("unhandledRejection", (reason) => applog.warn(`promessa rejeitada sem tratamento: ${reason?.stack || reason}`));
 const runtime = (...p) => data("runtime", ...p);
 const venvBin = () => venvExecutable(runtime("analyzer", ".venv"), "analyzer");
 const installedFlag = () => data("installed.json");
@@ -144,9 +160,16 @@ function run(cmd, args, { input, onLine, timeout, env } = {}) {
 const works = (cmd, args) => run(cmd, args, { timeout: 20000 }).then(() => true, () => false);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function waitFor(check, seconds, message, everyMs = 2000) {
-  const until = Date.now() + seconds * 1000;
+async function waitFor(check, seconds, message, everyMs = 2000, label = message) {
+  const started = Date.now();
+  const until = started + seconds * 1000;
+  let beat = started;
   while (Date.now() < until) {
+    // batimento a cada 10 s: na tela de logs dá para ver que está esperando, não travado
+    if (label && Date.now() - beat >= 10000) {
+      beat = Date.now();
+      applog.info(`ainda esperando: ${label} (${Math.round((beat - started) / 1000)}s de ${seconds}s)`);
+    }
     const left = Math.max(1, until - Date.now());
     // um check pendurado (fetch sem resposta, PowerShell no Windows) não pode prender a splash para sempre
     let timer;
@@ -154,11 +177,12 @@ async function waitFor(check, seconds, message, everyMs = 2000) {
     const ran = Promise.resolve().then(check).then((ok) => ({ ok }), (error) => ({ error }));
     const result = await Promise.race([ran, timed]);
     clearTimeout(timer);
-    if (result.timeout) ran.catch(() => {});
+    if (result.timeout) { ran.catch(() => {}); applog.warn(`verificação demorando mais de 8s: ${label}`); }
     else if (result.error) throw result.error;
     else if (result.ok) return;
     await sleep(everyMs);
   }
+  if (label) applog.error(`desisti de esperar: ${label} (${seconds}s)`);
   throw new Error(message);
 }
 
@@ -185,12 +209,19 @@ const PREREQS = {
   },
 };
 
-async function prereqStatus() {
-  const out = [];
-  for (const [id, p] of Object.entries(PREREQS)) {
+async function prereqStatus(log = () => {}) {
+  // em paralelo e com cada resultado no log: num Windows lento cada comando pode levar segundos
+  const out = await Promise.all(Object.entries(PREREQS).map(async ([id, p]) => {
+    const t0 = Date.now();
+    log(`conferindo ${id}…`);
     const installed = await p.installed();
-    out.push({ id, label: p.label, installed, optional: Boolean(p.optional), ready: installed && (await p.ready()) });
-  }
+    const ready = installed && (await p.ready());
+    const s = ((Date.now() - t0) / 1000).toFixed(1);
+    const line = `${id}: ${ready ? "pronto" : installed ? "instalado, ainda não respondeu" : "não encontrado"} (${s}s)`;
+    applog.info(`checagem: ${line}`);
+    log(line);
+    return { id, label: p.label, installed, optional: Boolean(p.optional), ready };
+  }));
   ollamaMissing = !out.find((p) => p.id === "ollama").installed;
   return out;
 }
@@ -507,8 +538,10 @@ async function stopOrphans() {
 }
 
 async function startServer() {
+  phase("Encerrando serviços de aberturas anteriores…");
   await stopServer();
   await stopOrphans();
+  phase("Conferindo a IA local (opcional)…");
   // Ollama é opcional: se o comando travar, o app abre mesmo assim; lento não é ausente, então mantém o que já se sabia
   const ollama = await Promise.race([PREREQS.ollama.installed(), sleep(4000).then(() => null)]);
   if (ollama !== null) ollamaMissing = !ollama;
@@ -527,11 +560,25 @@ async function startServer() {
   server = child;
   let exited = false;
   child.on("error", () => { exited = true; });
-  child.on("exit", () => { exited = true; if (server === child) server = null; });
-  await waitFor(async () => {
-    if (exited) throw new Error(`O serviço parou ao subir. Veja ${data("logs", "analyzer.log")}`);
-    return fetch(`${API}/api/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
-  }, 90, "A API não respondeu a tempo.", 250);
+  child.on("exit", (code, signal) => {
+    exited = true;
+    if (server === child) server = null;
+    if (!quitting) applog.warn(`o serviço (analyzer) saiu: código ${code ?? "-"}${signal ? `, sinal ${signal}` : ""}`);
+  });
+  phase(`Iniciando o serviço na porta ${API_PORT}…`);
+  try {
+    await waitFor(async () => {
+      if (exited) throw new Error("O serviço parou ao subir.");
+      return fetch(`${API}/api/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
+    }, 90, "O serviço não respondeu em 90 segundos.", 250, `o serviço responder em ${API}/api/health (veja Serviço)`);
+  } catch (error) {
+    // não deixa um serviço travado para trás, e o aviso já diz o motivo que o Python escreveu
+    await stopServer().catch(() => {});
+    const tail = lastLines(data("logs", "analyzer.log"), 12);
+    applog.error(`o serviço não subiu; fim do analyzer.log:\n${tail || "(vazio)"}`);
+    throw new Error(`${error.message}${tail ? `\n\nÚltimas linhas do serviço:\n${tail}` : ""}`);
+  }
+  applog.info("serviço respondeu");
 }
 
 /** Links externos vão para o navegador; a janela não sai do próprio app. */
@@ -577,13 +624,39 @@ function showSetup(hash) {
   return setupWin;
 }
 
+/** Últimas n linhas de um arquivo de log (lê só o fim), para mostrar no aviso de erro. */
+function lastLines(file, n) {
+  try {
+    const { text } = readLog(path.dirname(file), Object.keys(LOG_FILES).find((id) => LOG_FILES[id].file === path.basename(file)));
+    return text.split(/\r?\n/).filter((l) => l.trim()).slice(-n).join("\n").slice(-1500);
+  } catch {
+    return "";
+  }
+}
+
+/** Janela que mostra os logs ao vivo: abre por cima da splash e da configuração. */
+function showLogs(hash) {
+  if (logsWin) { logsWin.show(); logsWin.focus(); return logsWin; }
+  logsWin = new BrowserWindow({ width: 980, height: 680, minWidth: 480, minHeight: 360, title: "Logs", ...WINDOW_ICON,
+    webPreferences: { preload: path.join(__dirname, "logs-preload.js") } });
+  lockNavigation(logsWin, "file://");
+  logsWin.loadFile(path.join(__dirname, "logs.html"), hash ? { hash } : undefined);
+  logsWin.on("closed", () => { logsWin = null; });
+  return logsWin;
+}
+
 /** Tempo de cada fase da abertura, em logs/abertura.log: mostra onde a espera está. */
 function stopwatch() {
   const t0 = Date.now();
   let last = t0;
   const parts = [];
   return {
-    lap(name) { const now = Date.now(); parts.push(`${name} ${((now - last) / 1000).toFixed(1)}s`); last = now; },
+    lap(name) {
+      const now = Date.now();
+      parts.push(`${name} ${((now - last) / 1000).toFixed(1)}s`);
+      applog.info(`ok: ${name} em ${((now - last) / 1000).toFixed(1)}s`);
+      last = now;
+    },
     save() {
       fs.mkdirSync(data("logs"), { recursive: true });
       fs.appendFileSync(data("logs", "abertura.log"),
@@ -594,10 +667,13 @@ function stopwatch() {
 
 async function openDashboard() {
   const t = stopwatch();
+  phase("Preparando os arquivos do app…");
   syncRuntime();
   t.lap("copiar código");
-  await startDatabase();
+  phase("Iniciando o banco de dados…");
+  await startDatabase((line) => applog.info(line));
   t.lap("banco");
+  applog.info(`banco na porta ${DB_PORT}`);
   PREREQS.ollama.installed().then((ok) => ok && PREREQS.ollama.ready().then((up) => up || startPrereq("ollama"))).catch(() => {});
   await startServer();
   t.lap("servidor");
@@ -606,10 +682,12 @@ async function openDashboard() {
     lockNavigation(win, API);
     win.on("closed", () => { win = null; });
   }
+  phase("Abrindo o painel…");
   await win.loadURL(API);
   if (quitting || !win || win.isDestroyed()) return;
   win.show();
   t.lap("página");
+  applog.info("app aberto");
   t.save();
   setupWin?.close();
   ensureOptional();
@@ -636,21 +714,26 @@ async function stopOllama() {
 }
 
 async function boot() {
-  if (!isInstalled()) return showSetup();
-  const splash = new BrowserWindow({ width: 420, height: 340, frame: false, resizable: false, show: false,
+  if (!isInstalled()) { applog.info("app ainda não instalado: abrindo a configuração"); return showSetup(); }
+  applog.info(`abrindo ${app.getVersion()} em ${process.platform}-${process.arch} (${os.release()}), dados em ${app.getPath("userData")}`);
+  const splash = new BrowserWindow({ width: 420, height: 380, frame: false, resizable: false, show: false,
     backgroundColor: "#431193", center: true, ...WINDOW_ICON,
     webPreferences: { preload: path.join(__dirname, "splash-preload.js") } });
   splash.once("ready-to-show", () => !splash.isDestroyed() && splash.show());
   splash.loadFile(path.join(__dirname, "splash.html"));
+  splashWin = splash;
   try {
     await openDashboard();
   } catch (error) {
     // fechar o app durante a abertura aborta o carregamento (ERR_ABORTED): não é erro, é só sair
     if (quitting) return;
+    applog.error(`a abertura falhou: ${error?.stack || error}`);
     showSetup("chaves");
+    showLogs("app");
     dialog.showErrorBox("Não foi possível abrir", error.message);
   } finally {
     if (!splash.isDestroyed()) splash.destroy();
+    splashWin = null;
   }
 }
 
@@ -660,8 +743,11 @@ function handle(channel, fn) {
     if (!setupWin || event.sender !== setupWin.webContents) throw new Error("origem não autorizada");
     try {
       const send = (channel) => (msg) => !event.sender.isDestroyed() && event.sender.send(channel, msg);
-      return { ok: true, value: await fn(arg, send("log"), send("progress")) };
+      // o que a configuração mostra também fica no app.log, para a tela de logs e para quem for ajudar
+      const log = (line) => { applog.info(String(line).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")); send("log")(line); };
+      return { ok: true, value: await fn(arg, log, send("progress")) };
     } catch (error) {
+      applog.error(`${channel}: ${error?.stack || error}`);
       return { ok: false, error: error.message };
     }
   });
@@ -676,8 +762,8 @@ async function mail(action, payload, onLine) {
   return last;
 }
 
-handle("state", async () => ({
-  prereqs: await prereqStatus(),
+handle("state", async (_, log) => ({
+  prereqs: await prereqStatus(log),
   installed: isInstalled(),
   platform: process.platform,
   hasCloudAi: Boolean(cloudProvider()),
@@ -701,8 +787,30 @@ handle("mail:outlook", (_, log) => mail("add-outlook", null, (line) => {
   if (/^https:\/\/([\w-]+\.)*(microsoft|microsoftonline|live)\.com\//.test(msg.url)) shell.openExternal(msg.url);
 }));
 handle("open", openDashboard);
-ipcMain.handle("splash:setup", (event) => {
-  if (event.sender.getURL().startsWith("file:") && event.sender.getURL().includes("splash.html")) showSetup("chaves");
+const fromSplash = (event) => Boolean(splashWin && !splashWin.isDestroyed() && event.sender === splashWin.webContents);
+ipcMain.handle("splash:setup", (event) => { if (fromSplash(event)) showSetup("chaves"); });
+ipcMain.handle("splash:logs", (event) => { if (fromSplash(event)) showLogs(); });
+handle("logs:open", () => { showLogs(); });
+// só a janela de logs lê os logs, e só os arquivos da lista
+const fromLogs = (event) => {
+  if (!logsWin || event.sender !== logsWin.webContents) throw new Error("origem não autorizada");
+};
+ipcMain.handle("logs:files", (event) => {
+  fromLogs(event);
+  return { ok: true, value: Object.entries(LOG_FILES).map(([id, f]) => ({ id, label: f.label })) };
+});
+ipcMain.handle("logs:read", (event, arg) => {
+  fromLogs(event);
+  try {
+    return { ok: true, value: readLog(data("logs"), String(arg?.id), arg?.offset) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle("logs:folder", (event) => {
+  fromLogs(event);
+  fs.mkdirSync(data("logs"), { recursive: true });
+  return shell.openPath(data("logs"));
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -714,6 +822,7 @@ else {
       { label: app.name, submenu: [
         { role: "about" },
         { label: "Configuração…", accelerator: "CmdOrCtrl+,", click: () => showSetup() },
+        { label: "Ver logs…", accelerator: "CmdOrCtrl+Shift+L", click: () => showLogs() },
         { label: "Abrir pasta de dados e logs", click: () => shell.openPath(app.getPath("userData")) },
         { type: "separator" }, ...(process.platform === "darwin" ? [{ role: "hide" }] : []), { role: "quit" },
       ] },

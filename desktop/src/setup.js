@@ -17,6 +17,7 @@ function el(tag, attrs = {}, ...children) {
 
 const PATHS = {
   download: ["M12 3v12", "m7 10 5 5 5-5", "M5 21h14"],
+  logs: ["M4 5h16", "M4 10h16", "M4 15h10", "M4 20h7", "m17 17 2 2 3-4"],
   key: ["M15 7a4 4 0 1 1-3.9 4.9L4 19v2h3v-2h2v-2h2l1.1-1.1A4 4 0 0 1 15 7Z", "M16 10h.01"],
   mail: ["M3 6h18v12H3z", "m3 7 9 6 9-6"],
   pulse: ["M3 12h4l3-7 4 14 3-7h4"],
@@ -71,6 +72,8 @@ function go(id) {
 $("nav").append(...SECTIONS.map(([id, label, icon]) =>
   el("button", { type: "button", "data-go": id, onclick: () => go(id) }, el("span", { class: "rail-ico" }, glyph(icon)), label)));
 window.addEventListener("hashchange", () => go(location.hash.slice(1)));
+$("openLogs").append(el("span", { class: "rail-ico" }, glyph("logs")), "Logs");
+$("openLogs").onclick = () => window.invest.openLogs();
 
 // ---------------------------------------------------------------- estado geral
 
@@ -199,6 +202,7 @@ window.invest.onProgress((msg) => {
 
 const ANSI = /\x1b\[[0-9;?]*[a-zA-Z]/g;
 let logText = "";
+let checking = null;  // checagem inicial em andamento: { since, line }
 window.invest.onLog((raw) => {
   const line = raw.replace(ANSI, "").trim();
   if (!line) return;
@@ -208,6 +212,7 @@ window.invest.onLog((raw) => {
   const pre = $("log");
   pre.textContent = logText;
   pre.scrollTop = pre.scrollHeight;
+  if (checking) { checking.line = line.slice(0, 160); drawChecking(); }
   const working = order.find((s) => steps[s]?.state === "working");
   if (working) { steps[working].live = line.slice(0, 160); drawSteps(); }
 });
@@ -460,12 +465,38 @@ $("check").onclick = async () => {
 
 // ---------------------------------------------------------------- início
 
-(async () => {
-  go(location.hash.slice(1) || "instalar");
-  await loadState();
-  if (!state) return;
+/** Enquanto confere o que há no computador: relógio, o item em curso e, depois de 15 s, "Verificar de novo". */
+function drawChecking() {
+  if (!checking) return;
+  const s = Math.round((Date.now() - checking.since) / 1000);
+  $("heroLabel").textContent = "Preparando o Investiment Guide";
+  $("heroTitle").textContent = "Verificando o que já está no computador…";
+  $("heroSub").replaceChildren(el("b", { text: `Tempo até agora: ${minutes(Date.now() - checking.since)}.` }),
+    checking.line ? ` Último passo: ${checking.line}` : " Conferindo uv, Deno e Ollama.");
+  $("recheck").hidden = s < 15;
+}
+
+let generation = 0;
+async function start() {
+  const mine = ++generation;
+  checking = { since: Date.now(), line: "" };
+  $("failBox").hidden = true;
+  drawChecking();
+  const tick = setInterval(drawChecking, 1000);
+  try {
+    await loadState();
+  } finally {
+    clearInterval(tick);
+    if (mine === generation) { checking = null; $("recheck").hidden = true; }
+  }
+  if (mine !== generation || !state) return;  // outra checagem começou depois desta
   // aberta pelo menu, com o app já instalado: mostra o resumo e as opções
   if (state.installed) return showInstalled();
   go("instalar");
   runInstall(true);
-})();
+}
+$("recheck").onclick = () => { if (!busy) start(); };
+$("heroLogs").onclick = () => window.invest.openLogs();
+
+go(location.hash.slice(1) || "instalar");
+start();

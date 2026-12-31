@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logs</title>
+<link rel="stylesheet" href="setup.css">
+<style>
+  body { height:100vh; display:flex; flex-direction:column; }
+  .bar-top { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--card); }
+  .bar-top h1 { font-size:15px; margin:0 8px 0 0; }
+  .tabs, .levels { display:flex; gap:4px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--line-input); background:none; color:var(--ink-2); border-radius:var(--r-pill); padding:4px 10px; font:inherit; font-size:12px; cursor:pointer; }
+  .chip[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+  .chip .n { font-family:var(--mono); font-size:11px; opacity:.8; margin-left:4px; }
+  .spacer { flex:1; }
+  .live { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--mute); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--good); }
+  .dot.stale { background:var(--warn); }
+  .dot.off { background:var(--faint); }
+  .tools { display:flex; gap:6px; }
+  .tools button { border:1px solid var(--line-input); background:var(--card); color:var(--ink); border-radius:var(--r-input); padding:5px 10px; font:inherit; font-size:12px; cursor:pointer; }
+  .tools button:hover { border-color:var(--ink); }
+  .summary { padding:8px 16px; font-size:12px; color:var(--mute); border-bottom:1px solid var(--line); }
+  .summary b { color:var(--ink); font-weight:600; }
+  #out { flex:1; overflow:auto; margin:0; padding:10px 16px 24px; font:12px/1.55 var(--mono); white-space:pre-wrap; word-break:break-word; }
+  #out .warn { color:var(--warn); }
+  #out .error { color:var(--bad); }
+  #out .hide { display:none; }
+  .empty { color:var(--mute); font-family:var(--sans); }
+  .follow { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--mute); cursor:pointer; }
+  .follow input { flex:none; width:auto; min-height:0; margin:0; padding:0; }
+</style>
+</head>
+<body>
+  <header class="bar-top">
+    <h1>Logs</h1>
+    <div class="tabs" id="tabs" role="group" aria-label="Arquivo"></div>
+    <span class="spacer"></span>
+    <span class="live" id="live"><span class="dot off" id="dot"></span><span id="liveText">conectando…</span></span>
+  </header>
+  <div class="bar-top">
+    <div class="levels" id="levels" role="group" aria-label="Filtro"></div>
+    <span class="spacer"></span>
+    <label class="follow"><input type="checkbox" id="follow" checked> seguir o fim</label>
+    <div class="tools">
+      <button type="button" id="copy">Copiar</button>
+      <button type="button" id="folder">Abrir pasta</button>
+    </div>
+  </div>
+  <div class="summary" id="summary"></div>
+  <pre id="out" aria-live="polite"></pre>
+  <script src="logs.js"></script>
+</body>
+</html>

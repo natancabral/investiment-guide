@@ -15,6 +15,7 @@
     </div>
     <nav aria-label="Seções" id="nav"></nav>
     <div class="rail-foot">
+      <button class="rail-logs" id="openLogs" type="button" title="Ver os logs ao vivo: o que está acontecendo, avisos e erros"></button>
       <button class="rail-theme" id="theme" type="button"></button>
     </div>
   </aside>
@@ -38,6 +39,10 @@
           </div>
           <div class="bar busy" id="bar" role="progressbar" aria-label="Progresso da instalação" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width:0%"></span></div>
           <div class="small" id="heroSub">Pode deixar esta janela aberta. O app instala sozinho o que faltar e abre quando terminar.</div>
+          <div class="actions hero-actions">
+            <button class="sec" id="recheck" type="button" hidden>Verificar de novo</button>
+            <button class="sec" id="heroLogs" type="button">Ver logs</button>
+          </div>
         </div>
 
         <div class="alert bad" id="failBox" role="alert" hidden>
