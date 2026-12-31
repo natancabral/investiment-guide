@@ -173,7 +173,8 @@ function run(cmd, args, { input, onLine, timeout, env } = {}) {
     child.on("exit", (code) => setTimeout(() => finish(code), 300));
     if (!child.stdin) return;
     child.stdin.on("error", (error) => {
-      if (error.code !== "EPIPE" && error.code !== "ECONNRESET") reject(error);
+      // no Windows a escrita num processo que já saiu dá "EOF", não "EPIPE"
+      if (!["EPIPE", "ECONNRESET", "EOF"].includes(error.code)) reject(error);
     });
     child.stdin.end(input);
   });
