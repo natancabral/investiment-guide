@@ -413,3 +413,29 @@ button.danger { background:var(--bad-bg); border-color:var(--bad-bg); color:#fff
 
 /* Linhas de listas longas: o navegador pula o desenho das que estão fora da tela. */
 tr.cv { content-visibility: auto; contain-intrinsic-size: auto 44px; }
+
+/* Ajustes › Conexões: um cartão por serviço, botões de salvar sempre à direita */
+.services { max-width:860px; }
+.services > h3 { margin:28px 0 2px; }
+.services > h3 + p { margin:0 0 10px; }
+details.service { border:1px solid var(--line); border-radius:14px; background:var(--card); margin-bottom:8px; }
+details.service > summary { list-style:none; display:flex; align-items:center; gap:16px; padding:14px 18px; margin:0; }
+details.service > summary::-webkit-details-marker { display:none; }
+details.service > summary::after { content:""; width:7px; height:7px; border:solid var(--mute); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); transition:transform .15s; flex:none; }
+details.service[open] > summary::after { transform:rotate(45deg); }
+.service-name { display:flex; flex-direction:column; gap:2px; margin-right:auto; }
+.service-body { display:grid; gap:18px; padding:16px 18px 18px; border-top:1px solid var(--line); }
+.service-body table { margin:0; }
+.howto { font-size:13px; line-height:1.55; color:var(--ink-2); background:var(--soft); border-radius:10px; padding:12px 16px; }
+.howto p { margin:6px 0; } .howto ol { margin:6px 0 8px; padding-left:20px; } .howto li { margin-bottom:3px; }
+.step-block { display:grid; gap:12px; }
+.form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; align-items:end; }
+.form-grid label.f input, .form-grid label.f select, .key-field label.f input { width:100%; }
+.form-grid > .actions, .form-grid > details { grid-column:1/-1; }
+.key-field { display:grid; gap:8px; }
+.actions { display:flex; justify-content:flex-end; align-items:center; gap:10px; flex-wrap:wrap; }
+.actions > :first-child:not(button) { margin-right:auto; }
+.actions-cell { text-align:right; white-space:nowrap; }
+.input-with-btn { display:flex; gap:6px; } .input-with-btn input { flex:1; min-width:0; }
+details.advanced > summary { font-size:12px; color:var(--mute); }
+details.advanced > .form-grid { margin:6px 0; }

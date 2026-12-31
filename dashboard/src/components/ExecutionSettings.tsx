@@ -1,14 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, post, put } from "../api";
+import { api, put } from "../api";
 import { apiError, type Currency, type ExecSettings, minorText, money, type Route, ROUTE_NAMES, type Routes, toMinor } from "../orders";
 import { errorText, Section } from "./settings";
-
-interface Connection {
-  id: number; kind: "mt5" | "ibkr"; label: string; settings: Record<string, unknown>;
-  last_check: Record<string, any> | null; verified_at: string | null;
-}
 
 const REAL: Route[] = ["cripto", "mt5", "ibkr"];
 
@@ -79,59 +74,6 @@ function DepositKeys({ s, routes }: { s: ExecSettings; routes?: Routes }) {
       </>) : <p className="muted">Conecte uma corretora primeiro.</p>}
     </Section>
   );
-}
-
-/** Conexões MetaTrader 5 (B3) e IBKR (exterior). Mostrada em Ajustes → Conexões. */
-export function BrokerConnections() {
-  const qc = useQueryClient();
-  const list = useQuery({ queryKey: ["broker-connections"], queryFn: () => api<Connection[]>("/broker-connections") });
-  const refresh = () => { qc.invalidateQueries({ queryKey: ["broker-connections"] }); qc.invalidateQueries({ queryKey: ["execution-routes"] }); };
-  const [f, setF] = useState({ kind: "mt5" as "mt5" | "ibkr", label: "", url: "http://127.0.0.1:8765", token: "", host: "127.0.0.1", port: "4002", client_id: "17", account: "" });
-  const add = useMutation({
-    mutationFn: () => post<{ id: number; error?: string }>("/broker-connections", f.kind === "mt5"
-      ? { kind: "mt5", label: f.label || "MetaTrader 5", url: f.url, token: f.token }
-      : { kind: "ibkr", label: f.label || "Interactive Brokers", host: f.host, port: Number(f.port), client_id: Number(f.client_id), account: f.account || null }),
-    onSuccess: () => { setF({ ...f, label: "", token: "" }); refresh(); },
-  });
-  const verify = useMutation({ mutationFn: (id: number) => post(`/broker-connections/${id}/verify`), onSuccess: refresh });
-  const remove = useMutation({ mutationFn: (id: number) => api(`/broker-connections/${id}`, { method: "DELETE" }), onSuccess: refresh });
-  const demo = (c: Connection) => {
-    const chk = c.last_check;
-    if (!chk) return "—";
-    if (c.kind === "mt5") return chk.account?.demo ?? chk.demo ? "conta DEMO" : <b className="negativo">conta REAL</b>;
-    return chk.paper ? "conta paper" : <b className="negativo">conta REAL</b>;
-  };
-  return (<>
-    <Section title="Ordens na B3 e no exterior" hint={<>Para a B3, rode a ponte MetaTrader 5 num Windows (instruções em <code>bridges/mt5/README.md</code>). Para o exterior, abra o TWS ou o IB Gateway com a API ligada.</>}>
-      {list.data?.length ? (
-        <table><thead><tr><th>Tipo</th><th>Nome</th><th>Conta</th><th>Conferida</th><th /></tr></thead>
-          <tbody>{list.data.map((c) => (
-            <tr key={c.id}><td>{c.kind === "mt5" ? "MetaTrader 5" : "IBKR"}</td><td>{c.label}</td><td className="small">{demo(c)}</td>
-              <td className="muted small">{c.verified_at ? new Date(c.verified_at).toLocaleString("pt-BR") : "—"}</td>
-              <td><button type="button" className="link" onClick={() => verify.mutate(c.id)} disabled={verify.isPending}>conferir</button>{" "}
-                <button type="button" className="link" onClick={() => { if (confirm(`Remover ${c.label}?`)) remove.mutate(c.id); }}>remover</button></td></tr>))}</tbody></table>
-      ) : <p className="muted">Nenhuma conexão.</p>}
-      {verify.isError && errorText(verify.error)}
-    </Section>
-    <Section title="Nova conexão" hint="Comece por uma conta demo (MT5) ou paper (IBKR, porta 4002). A conferência mostra qual é.">
-      <form className="row" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
-        <label className="f">Tipo<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as "mt5" | "ibkr" })}><option value="mt5">MetaTrader 5 (B3)</option><option value="ibkr">Interactive Brokers</option></select></label>
-        <label className="f">Nome<input value={f.label} maxLength={60} onChange={(e) => setF({ ...f, label: e.target.value })} /></label>
-        {f.kind === "mt5" ? (<>
-          <label className="f">Endereço da ponte<input required value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} /></label>
-          <label className="f">Token<input required type="password" minLength={16} autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} /></label>
-        </>) : (<>
-          <label className="f">Host<input value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></label>
-          <label className="f">Porta<input inputMode="numeric" value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></label>
-          <label className="f">Client ID<input inputMode="numeric" value={f.client_id} onChange={(e) => setF({ ...f, client_id: e.target.value })} /></label>
-          <label className="f">Conta (opcional)<input value={f.account} onChange={(e) => setF({ ...f, account: e.target.value })} /></label>
-        </>)}
-        <button disabled={add.isPending}>{add.isPending ? "Conectando…" : "Salvar e conferir"}</button>
-      </form>
-      {add.isError && errorText(add.error)}
-      {add.data?.error && <p className="err">Salva, mas a conferência falhou: {add.data.error}</p>}
-    </Section>
-  </>);
 }
 
 /** Aba Ajustes → Ordens: envio real por rota, tetos, ativos permitidos e Pix de depósito. As contas ficam em Conexões. */

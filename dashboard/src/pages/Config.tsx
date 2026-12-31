@@ -53,7 +53,7 @@ const TABS: Tab[] = [
   { id: "dados", label: "Dados e coleta", icon: "⏱", what: "De quanto em quanto tempo o app busca cotações e notícias.", Panel: Data },
   { id: "email", label: "E-mail", icon: "✉", what: "Quais remetentes ler, notas de corretagem para importar na carteira e envio do resumo diário.", Panel: Email },
   { id: "ia", label: "IA", icon: "✦", what: "Qual IA escreve os resumos e analisa as notícias: local (Ollama) ou na nuvem, com as chaves.", Panel: Ai },
-  { id: "conexoes", label: "Conexões", icon: "⛓", what: "Chaves e contas num lugar só: B3 (brapi, MetaTrader 5), IBKR, Binance, Mercado Bitcoin e Pluggy (Open Finance).", Panel: Integrations },
+  { id: "conexoes", label: "Conexões", icon: "⛓", what: "Cotações (brapi), corretoras para enviar ordens (Binance, Mercado Bitcoin, MetaTrader 5, IBKR) e Open Finance (Pluggy), cada um com o passo a passo.", Panel: Integrations },
   { id: "ordens", label: "Ordens", icon: "⇄", what: "Envio real por corretora, tetos por ordem e por dia, ativos permitidos e Pix de depósito.", Panel: ExecutionSettings },
   { id: "youtube", label: "Canais e vídeos", icon: "▶", what: "Canais do YouTube acompanhados e os vídeos transcritos para a análise.", Panel: YoutubeList },
   { id: "backup", label: "Backup", icon: "⇅", what: "Exportar e importar todos os dados (JSON ou SQL): transcrições, análises, regras, taxas, compras e configurações.", Panel: Backup },

@@ -38,15 +38,15 @@ export function KeyField({ name, label, site }: { name: string; label: string; s
     ? `${status.hint ? `termina em ${status.hint}, ` : ""}${status.source === "tela" ? "salva nesta tela" : "vinda do ambiente (.env ou app)"}`
     : "não informada";
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (value.trim()) save.mutate({ [name]: value }); }}>
+    <form className="key-field" onSubmit={(e) => { e.preventDefault(); if (value.trim()) save.mutate({ [name]: value }); }}>
       <label className="f">{label}
         <input type="password" autoComplete="off" value={value} placeholder={status?.configured ? "digite para trocar" : "cole a chave"} onChange={(e) => setValue(e.target.value)} />
       </label>
-      <p className="muted small">Chave {saved}. {site && <a href={site} target="_blank" rel="noreferrer">Onde pegar</a>}</p>
-      <div className="row">
-        <button disabled={!value.trim() || save.isPending}>Salvar chave</button>
-        {status?.source === "tela" && <button type="button" className="sec" disabled={save.isPending} onClick={() => save.mutate({ [name]: null })}>Remover</button>}
+      <div className="actions">
+        <span className="muted small">Chave {saved}. {site && <a href={site} target="_blank" rel="noreferrer">Onde pegar ↗</a>}</span>
         {save.isError && errorText(save.error)}
+        {status?.source === "tela" && <button type="button" className="sec" disabled={save.isPending} onClick={() => save.mutate({ [name]: null })}>Remover</button>}
+        <button disabled={!value.trim() || save.isPending}>Salvar</button>
       </div>
     </form>
   );
