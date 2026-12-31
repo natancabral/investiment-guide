@@ -10,7 +10,7 @@ export const SECTIONS: Section[] = [
     tabs: [["/carteira", "Posições"], ["/carteira/lancamentos", "Compras e vendas"], ["/carteira/proventos", "Proventos"],
       ["/compras", "Plano × comprado"]] },
   { id: "planejar", label: "Planejar", icon: "target",
-    tabs: [["/plano", "Plano de Ação"], ["/cripto/recorrente", "Compra recorrente"], ["/avaliar", "Avaliar ações"], ["/renda-fixa", "Renda fixa"],
+    tabs: [["/plano", "Plano de Ação"], ["/ordens", "Ordens"], ["/cripto/recorrente", "Compra recorrente"], ["/avaliar", "Avaliar ações"], ["/renda-fixa", "Renda fixa"],
       ["/instituicoes", "Bancos e corretoras"], ["/projecao", "Projeção"]] },
   { id: "mercado", label: "Mercado", icon: "chart",
     tabs: [["/mercado", "Ações, FIIs e ETFs"], ["/fiis", "Nota de FIIs"], ["/cripto", "Cripto"], ["/noticias", "Notícias"],

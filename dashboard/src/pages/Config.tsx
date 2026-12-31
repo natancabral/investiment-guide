@@ -2,13 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ComponentType } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type RunRow } from "../api";
-import { errorText, KeyField, Section, useConfig, useSave } from "../components/settings";
+import { errorText, Section, useConfig, useSave } from "../components/settings";
 import Trace from "../components/Trace";
 import YoutubeList from "../components/YoutubeList";
 import Backup from "../components/Backup";
 import Ai from "./Ai";
 import Email from "./Email";
-import Exchanges from "../components/Exchanges";
+import ExecutionSettings from "../components/ExecutionSettings";
+import Integrations from "../components/Integrations";
 import { SkTable } from "../components/Skeleton";
 
 function Data() {
@@ -30,9 +31,6 @@ function Data() {
         </form>
         {cfg.data?.scheduler && <p className="muted small">Próximas execuções: {Object.entries(cfg.data.scheduler.next_runs).map(([k, v]) => `${k} ${v ? new Date(v as string).toLocaleTimeString("pt-BR") : "—"}`).join(" · ")}</p>}
       </Section>
-      <Section title="Cotações da B3" hint="Token da brapi.dev, usado para buscar as cotações.">
-        <KeyField name="BRAPI_TOKEN" label="Token" site="https://brapi.dev/dashboard" />
-      </Section>
     </div>
   );
 }
@@ -52,20 +50,24 @@ function Runs() {
 
 type Tab = { id: string; label: string; icon: string; what: string; Panel: ComponentType };
 const TABS: Tab[] = [
-  { id: "dados", label: "Dados e coleta", icon: "⏱", what: "De quanto em quanto tempo o app busca cotações e notícias, e o token da brapi para a B3.", Panel: Data },
+  { id: "dados", label: "Dados e coleta", icon: "⏱", what: "De quanto em quanto tempo o app busca cotações e notícias.", Panel: Data },
   { id: "email", label: "E-mail", icon: "✉", what: "Quais remetentes ler, notas de corretagem para importar na carteira e envio do resumo diário.", Panel: Email },
   { id: "ia", label: "IA", icon: "✦", what: "Qual IA escreve os resumos e analisa as notícias: local (Ollama) ou na nuvem, com as chaves.", Panel: Ai },
-  { id: "corretoras", label: "Corretoras", icon: "₿", what: "Chaves de API da Binance e do Mercado Bitcoin para a compra recorrente de cripto (só leitura e trade, sem saque).", Panel: Exchanges },
+  { id: "conexoes", label: "Conexões", icon: "⛓", what: "Chaves e contas num lugar só: B3 (brapi, MetaTrader 5), IBKR, Binance, Mercado Bitcoin e Pluggy (Open Finance).", Panel: Integrations },
+  { id: "ordens", label: "Ordens", icon: "⇄", what: "Envio real por corretora, tetos por ordem e por dia, ativos permitidos e Pix de depósito.", Panel: ExecutionSettings },
   { id: "youtube", label: "Canais e vídeos", icon: "▶", what: "Canais do YouTube acompanhados e os vídeos transcritos para a análise.", Panel: YoutubeList },
   { id: "backup", label: "Backup", icon: "⇅", what: "Exportar e importar todos os dados (JSON ou SQL): transcrições, análises, regras, taxas, compras e configurações.", Panel: Backup },
   { id: "execucoes", label: "Execuções", icon: "↻", what: "Histórico dos jobs: o que rodou, quando, quantos itens e se deu erro.", Panel: Runs },
   { id: "trace", label: "Trace", icon: "⌕", what: "Registro detalhado de cada chamada, para investigar quando algo não funciona.", Panel: Trace },
 ];
 
+// abas antigas que viraram parte de Conexões: os links salvos continuam abrindo
+const MOVED: Record<string, string> = { corretoras: "conexoes", openfinance: "conexoes" };
+
 export default function Config() {
   // A aba fica na URL (?aba=ia) para dar para linkar direto, como o antigo /ia. Sem aba, mostra a home.
   const [params, setParams] = useSearchParams();
-  const current = TABS.find((t) => t.id === params.get("aba"));
+  const current = TABS.find((t) => t.id === (MOVED[params.get("aba") ?? ""] ?? params.get("aba")));
   const open = (id: string | null) => setParams(id ? { aba: id } : {});
   if (!current) return (
     <>

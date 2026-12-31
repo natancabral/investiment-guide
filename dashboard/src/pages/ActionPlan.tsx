@@ -101,7 +101,7 @@ function SavePlan({ p, answers }: { p: Plan; answers: unknown }) {
     <div className="card"><b>Vai seguir este plano?</b> Salve-o como plano do mês para comparar com o que você comprar e receber alertas de preço-teto dos FIIs e do IPCA+ da lista.
       <div className="row" style={{ marginTop: 8 }}>
         <button type="button" onClick={() => save.mutate()} disabled={save.isPending || save.isSuccess}>{save.isPending ? "Salvando…" : save.isSuccess ? "Plano do mês salvo" : "Salvar como plano do mês"}</button>
-        {save.isSuccess && <span className="muted">{save.data.alerts_created ? `${save.data.alerts_created} alerta(s) criado(s). ` : ""}<Link to="/compras">Registrar compras e ver alertas</Link></span>}
+        {save.isSuccess && <span className="muted">{save.data.alerts_created ? `${save.data.alerts_created} alerta(s) criado(s). ` : ""}<Link to="/compras">Registrar compras e ver alertas</Link> · <Link to="/ordens">Gerar as ordens deste plano</Link></span>}
         {save.isError && <span className="err">{(save.error as Error).message}</span>}
       </div>
     </div>

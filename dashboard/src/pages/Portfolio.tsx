@@ -8,6 +8,7 @@ import { SkCards, SkChart } from "../components/Skeleton";
 import { classColor, classLabel, Gauge, LedgerImport, type Position, type Summary } from "../components/portfolio";
 import { useChartColors } from "../theme";
 import { EvaluateButton } from "../components/EvaluateModal";
+import { OpenFinanceSync } from "../components/OpenFinance";
 
 interface History { points: { date: string; value: number; invested: number }[]; missing: string[] }
 const PERIODS: [string, number][] = [["1 mês", 31], ["3 meses", 92], ["6 meses", 183], ["1 ano", 366], ["Tudo", 0]];
@@ -207,6 +208,7 @@ export default function Portfolio() {
           </label>
           {snapshot.isError && <p className="err">{(snapshot.error as Error).message}</p>}
         </div>
+        <OpenFinanceSync />
       </div>
     </>
   );

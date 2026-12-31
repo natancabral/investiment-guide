@@ -35,7 +35,8 @@ def env(name: str, default: str | None = None) -> str | None:
 
 
 SECRETS_FILE = ROOT / "analyzer" / "data" / "secrets.json"  # fora do git, só o dono lê
-SECRET_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "BRAPI_TOKEN")
+SECRET_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "BRAPI_TOKEN", "PLUGGY_CLIENT_ID",
+               "PLUGGY_CLIENT_SECRET")
 PROVIDERS = ("ollama", "claude", "openai", "openrouter")
 TASKS = ("news", "digest", "plan")
 

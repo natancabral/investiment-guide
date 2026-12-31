@@ -138,7 +138,7 @@ function PlanRow({ p, onEdit }: { p: Plan; onEdit: () => void }) {
   );
 }
 
-/** Compra recorrente de BTC/ETH pela API da corretora (Ajustes → Corretoras). */
+/** Compra recorrente de BTC/ETH pela API da corretora (Ajustes → Conexões). */
 export default function Recurring() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
@@ -172,7 +172,7 @@ export default function Recurring() {
       {noAccount && (
         <div className="card">
           <p><b>Primeiro, conecte uma corretora.</b> Crie na Binance ou no Mercado Bitcoin uma chave de API só com leitura e negociação (sem saque) e cole em Ajustes.</p>
-          <Link className="btn" to="/config?aba=corretoras">Conectar corretora</Link>
+          <Link className="btn" to="/config?aba=conexoes">Conectar corretora</Link>
         </div>
       )}
       <div className="card small">

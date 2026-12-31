@@ -39,6 +39,15 @@ market:
   crypto: [BTC/USDT, ETH/USDT]
   crypto_exchange: binance
 
+# Ordens (Planejar → Ordens). Nenhuma sai sem confirmar na tela. Valores em CENTAVOS da moeda.
+# O que for salvo em Ajustes → Ordens tem prioridade sobre estes padrões.
+execution:
+  limits:
+    BRL: {order: 200000, day: 500000}   # R$ 2.000,00 por ordem, R$ 5.000,00 por dia (só ordens reais)
+    USD: {order: 40000, day: 100000}    # US$ 400,00 por ordem, US$ 1.000,00 por dia
+  allowed_symbols: []                   # vazio = qualquer ativo; preenchido = só estes
+  real_routes: []                       # cripto | mt5 | ibkr: o envio real só liga pela tela, com confirmação
+
 # Alocação-alvo usada só para medir desvio (rebalanceamento).
 # Valores de EXEMPLO, não são recomendação: preencha com a sua (soma = 1.0).
 portfolio_target:

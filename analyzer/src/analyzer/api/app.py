@@ -43,6 +43,7 @@ from analyzer.config import (
 )
 from analyzer.crypto.market import fear_greed_latest
 from analyzer.dca.api import router as dca_router
+from analyzer.execution.api import router as execution_router
 from analyzer.ir import plan_link as ir_plan_link
 from analyzer.ir import rules as ir_rules
 from analyzer.ir import store as ir_store
@@ -61,6 +62,7 @@ from analyzer.planner import rules as plan_rules
 from analyzer.planner.retirement_mc import DEFAULT_ALLOCATION
 from analyzer.portfolio import importer, ledger_service, purchases
 from analyzer.portfolio import ledger as ledger_rules
+from analyzer.portfolio.openfinance_api import router as openfinance_router
 from analyzer.signals import chart_view
 from analyzer.signals.service import latest_signals
 
@@ -93,6 +95,8 @@ def create_app(with_scheduler: bool = True, run_now: bool = True) -> FastAPI:
     app.include_router(router)
     app.include_router(ir_router)
     app.include_router(dca_router)
+    app.include_router(execution_router)
+    app.include_router(openfinance_router)
     if dashboard := os.getenv("DASHBOARD_DIR"):
         _serve_dashboard(app, Path(dashboard).resolve())
     return app

@@ -30,7 +30,7 @@ const HOWTO: Record<string, { site?: string; steps: string[] }> = {
 export const useExchangeAccounts = () =>
   useQuery({ queryKey: ["exchange-accounts"], queryFn: () => api<ExchangeAccount[]>("/exchange-accounts") });
 
-/** Aba Ajustes → Corretoras: chaves de API para a compra recorrente. A chave vai para o cofre do sistema. */
+/** Ajustes → Conexões, parte das corretoras de cripto: chaves de API para a compra recorrente. A chave vai para o cofre do sistema. */
 export default function Exchanges() {
   const qc = useQueryClient();
   const accounts = useExchangeAccounts();

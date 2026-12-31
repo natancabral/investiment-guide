@@ -20,6 +20,7 @@ import Learn from "./pages/Learn";
 import Ledger from "./pages/Ledger";
 import Markets from "./pages/Markets";
 import News from "./pages/News";
+import Orders from "./pages/Orders";
 import Overview from "./pages/Overview";
 import Portfolio from "./pages/Portfolio";
 import Projection from "./pages/Projection";
@@ -107,6 +108,7 @@ export default function App() {
               <Route path="/habitos" element={<Habits />} />
               <Route path="/aprender" element={<Learn />} />
               <Route path="/plano" element={<ActionPlan />} />
+              <Route path="/ordens" element={<Orders />} />
               <Route path="/carteira" element={<Portfolio />} />
               <Route path="/carteira/lancamentos" element={<Ledger />} />
               <Route path="/carteira/proventos" element={<Income />} />

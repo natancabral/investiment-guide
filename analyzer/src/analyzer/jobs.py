@@ -193,7 +193,27 @@ def job_dca() -> None:
         run.add(dca.tick())
 
 
-JOBS = {"dca": job_dca, "collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
+def job_openfinance() -> None:
+    """Carteira pelo Open Finance (Pluggy), só leitura. Sem chave ou sem conexão, não faz nada."""
+    from analyzer.portfolio import openfinance
+
+    if not openfinance.configured() or not db.fetch_one("SELECT 1 FROM openfinance_items LIMIT 1"):
+        return
+    with db.track("openfinance") as run:
+        run.add(openfinance.sync())
+
+
+def job_orders_sync() -> None:
+    """Estado das ordens já enviadas (só consulta; nenhuma ordem nova sai daqui)."""
+    from analyzer.execution import service as orders
+
+    if not db.fetch_one("SELECT 1 FROM orders WHERE status IN ('enviando', 'enviada', 'parcial') LIMIT 1"):
+        return
+    with db.track("orders_sync") as run:
+        run.add(orders.sync())
+
+
+JOBS = {"dca": job_dca, "openfinance": job_openfinance, "orders_sync": job_orders_sync, "collect": collect_all, "email": job_email, "html_sources": lambda: job_html_sources(0), "market": job_market, "crypto": job_crypto, "signals": job_signals, "news": job_news,
         "digest": job_digest, "alerts": job_alerts, "fees": lambda: job_fees(0), "fixed_income": lambda: job_fixed_income(0),
         "plan_rules": lambda: job_plan_rules(force=True), "ir_rules": lambda: job_ir_rules(force=True), "mei_occupations": job_mei_occupations,
         "institution_suggestions": lambda: job_institution_suggestions(0, manual=True), "cycle": cycle}

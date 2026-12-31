@@ -41,6 +41,8 @@ ai = [
     "trafilatura>=2.0",
 ]
 browser = ["browser-use>=0.1.40", "pydantic-settings>=2.6"]
+# envio de ordens para a Interactive Brokers (TWS ou IB Gateway aberto na máquina)
+trading = ["ib_async>=1.0"]
 dev = ["pytest>=8.3", "respx>=0.21", "ruff>=0.8"]
 
 [project.scripts]

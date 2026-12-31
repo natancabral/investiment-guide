@@ -33,6 +33,7 @@ The app is built around the Brazilian investor: stocks, REITs (FIIs) and ETFs li
 - **Your portfolio comes from the B3 statements.** Import the files from the B3 Investor Area (Área do Investidor) and the app computes average cost, realized gains, income and your net worth over time.
 - **From basics to taxes.** Action Plan, stock screening, FII scores, fixed income, crypto, IRPF and stock market tax in one place.
 - **Retirement in view.** The Action Plan and the projection show how your savings and contributions grow up to retirement, with the tax of each asset class and the INSS benefit, in today's money.
+- **Orders you confirm.** The app turns the monthly plan into draft orders: crypto (Binance, Mercado Bitcoin), B3 stocks and FIIs through a MetaTrader 5 bridge, and US ETFs through Interactive Brokers. Everything starts in simulation; nothing is sent until you turn on real sending for a broker and confirm each order. Fixed income has no buy API for individuals, so you buy it at your bank and record it here.
 - **Optional AI.** Ollama runs locally (default); Claude, OpenAI or OpenRouter if you want.
 
 ## Screens
@@ -74,6 +75,20 @@ The **Action Plan** asks for your risk profile, time horizon and how much you wi
     <td width="50%"></td>
   </tr>
 </table>
+
+### Orders
+
+**Planejar › Ordens** creates drafts from the monthly plan (or by hand). You review each one and simulate or send it. Safeguards:
+
+- **Simulation by default.** Real sending is turned on per broker in **Ajustes › Ordens**, with an explicit confirmation.
+- **Limits.** A cap per order and per day (per currency), an optional list of allowed assets, and the general pause from recurring purchases.
+- **No double sends.** Each order carries its own id (`ig-o-<n>`); a second click or a lost reply never creates a second order.
+- **History.** Every order and every step (blocked, confirmed, sent, filled, cancelled) stays in the database. Real fills go to the ledger and to "plan vs. bought".
+- **Funding.** The app never moves money. When the broker balance is short, it builds a Pix "copia e cola" code with the missing amount and the broker's Pix key, and you pay it in your bank app.
+
+Brokers: crypto uses the accounts from recurring purchases; B3 needs a Windows machine running the bridge in [`bridges/mt5`](bridges/mt5/README.md); Interactive Brokers needs TWS or IB Gateway and `uv sync --extra trading`. Start with demo or paper accounts.
+
+**Open Finance (Pluggy), read-only:** in **Ajustes › Open Finance**, save the Pluggy keys and the ids of the connected institutions; the app reads the investments every day at 6:30 and keeps a new snapshot of the portfolio. **Carteira › Posições** shows the last read and a "Sincronizar agora" button.
 
 ### Market
 
@@ -130,11 +145,12 @@ On first launch the app installs whatever is missing by itself (uv/Python 3.13 a
 | --- | --- | --- |
 | `analyzer/` | Python 3.13, FastAPI, APScheduler | Collects RSS/YouTube/Copom, e-mail, B3 market data, Tesouro, macro, crypto, AI (Ollama/Claude), signals, projections, API |
 | `dashboard/` | React, Vite, TypeScript | Sections in the sidebar and tabs on top, at http://localhost:36254 |
+| `bridges/mt5/` | Python, MetaTrader5, FastAPI (Windows) | Bridge that sends B3 orders through the broker's MT5 terminal |
 | `desktop/` | Electron | Desktop app, setup wizard and key vault |
 | `db/migrations/` | Postgres 16 (applied by the analyzer, Flyway format) | Single schema |
 | `config/` | YAML | `app.yaml` (intervals, watchlist, profile), `sources.yaml` (sources and blocklists) |
 
-Rules worth reading: the Action Plan in `analyzer/src/analyzer/planner/action_plan.py` and the portfolio ledger in `analyzer/src/analyzer/portfolio/ledger.py`.
+Rules worth reading: the Action Plan in `analyzer/src/analyzer/planner/action_plan.py`, the portfolio ledger in `analyzer/src/analyzer/portfolio/ledger.py` and the order safeguards in `analyzer/src/analyzer/execution/guard.py`.
 
 ## Development
 

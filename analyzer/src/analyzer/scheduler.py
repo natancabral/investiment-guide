@@ -13,7 +13,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from analyzer.config import analysis_interval_minutes, app_config, collect_interval_minutes
-from analyzer.jobs import collect_all, cycle, job_dca, job_digest
+from analyzer.jobs import collect_all, cycle, job_dca, job_digest, job_openfinance, job_orders_sync
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +38,9 @@ class Scheduler:
         # compras recorrentes: separado do ciclo para não esperar notícias e IA
         self.sched.add_job(job_dca, IntervalTrigger(minutes=5), id="dca",
                            next_run_time=now + timedelta(seconds=30))
+        # Open Finance: uma foto da carteira por dia; ordens enviadas: só consulta o estado na corretora
+        self.sched.add_job(job_openfinance, CronTrigger(hour=6, minute=30, timezone="America/Sao_Paulo"), id="openfinance")
+        self.sched.add_job(job_orders_sync, IntervalTrigger(minutes=10), id="orders_sync")
         self.sched.add_job(self._watch_interval, IntervalTrigger(minutes=1), id="watch")
         self.sched.start()
         log.info("agendador iniciado: ciclo a cada %s min", self.interval)

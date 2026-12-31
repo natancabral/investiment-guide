@@ -18,7 +18,8 @@ const LEGACY_DB_PORT = Number(process.env.INVEST_LEGACY_DB_PORT || 25440); // ba
 const PROJECT = process.env.INVEST_PROJECT || "investment-guide-app";
 let API = `http://127.0.0.1:${API_PORT}`;
 const MODEL = "gemma3:4b";
-const SECRET_KEYS = ["BRAPI_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "MS_CLIENT_ID"];
+const SECRET_KEYS = ["BRAPI_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "MS_CLIENT_ID", "PLUGGY_CLIENT_ID",
+  "PLUGGY_CLIENT_SECRET"];
 // IAs na nuvem que substituem o Ollama (nome usado pelo analyzer → chave)
 const CLOUD_AI = { claude: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
 
