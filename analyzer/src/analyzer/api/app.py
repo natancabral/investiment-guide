@@ -110,7 +110,13 @@ def _serve_dashboard(app: FastAPI, root: Path) -> None:
         if path == "api" or path.startswith("api/"):
             raise HTTPException(404)
         file = (root / path).resolve()
-        return FileResponse(file if file.is_relative_to(root) and file.is_file() else root / "index.html")
+        if file.is_relative_to(root / "assets") and file.is_file():
+            # nome com hash: o conteúdo nunca muda, pode ficar no cache para sempre
+            return FileResponse(file, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+        page = file if file.is_relative_to(root) and file.is_file() else root / "index.html"
+        # index.html aponta para os assets da versão atual: sem isso a janela do app guardava a página da versão
+        # anterior e, depois de atualizar, seguia mostrando as telas antigas
+        return FileResponse(page, headers={"Cache-Control": "no-cache"})
 
 
 # o próprio /api/trace e o SSE (conexão longa) ficariam só fazendo barulho

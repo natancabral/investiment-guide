@@ -65,12 +65,12 @@ const venvBin = () => venvExecutable(runtime("analyzer", ".venv"), "analyzer");
 const installedFlag = () => data("installed.json");
 const isInstalled = () => fs.existsSync(installedFlag()) && fs.existsSync(venvBin());
 
-/** Copia o código empacotado para uma pasta gravável. Configurações editadas são mantidas. */
+/** Copia o código empacotado para uma pasta gravável. Configurações editadas são mantidas. Diz se copiou (versão nova). */
 function syncRuntime() {
   // app instalado: o código só muda com a versão. Recopiar a cada abertura apagava o cache de bytecode do Python
   const stamp = runtime(".versao");
   if (app.isPackaged && fs.existsSync(venvBin()) && fs.existsSync(stamp)
-    && fs.readFileSync(stamp, "utf8") === app.getVersion()) return;
+    && fs.readFileSync(stamp, "utf8") === app.getVersion()) return false;
   const repo = path.join(__dirname, "../..");
   const src = app.isPackaged ? path.join(process.resourcesPath, "runtime") : repo;
   const dashboard = app.isPackaged ? path.join(src, "dashboard") : path.join(repo, "dashboard/dist");
@@ -85,6 +85,16 @@ function syncRuntime() {
   for (const file of fs.readdirSync(path.join(src, "config")))
     if (shipped.has(file) || !fs.existsSync(runtime("config", file))) copy(path.join(src, "config", file), runtime("config", file));
   fs.writeFileSync(stamp, app.getVersion());
+  return true;
+}
+
+/** syncRuntime e limpa o cache da janela a cada abertura: o endereço é o mesmo entre versões, e a página guardada
+ * de uma versão anterior seguia mostrando as telas antigas depois de atualizar. O painel é local, recarregar é rápido.
+ * Só o cache HTTP sai: dados do site (localStorage, tema, avisos fechados) ficam. */
+async function refreshRuntime() {
+  const updated = syncRuntime();
+  await session.defaultSession.clearCache().catch((error) => applog.warn(`não deu para limpar o cache: ${error}`));
+  if (updated) applog.info(`versão ${app.getVersion()}: código copiado e cache limpo`);
 }
 
 /** Senhas decifradas uma vez ao abrir o app e mantidas em memória: as funções do cofre são assíncronas,
@@ -391,7 +401,7 @@ async function importFromDocker(log) {
 
 /** Banco, Python e bibliotecas. `progress` recebe cada etapa ({ id, state, detail }) para a tela de instalação. */
 async function install(log, progress = () => {}) {
-  syncRuntime();
+  await refreshRuntime();
   progress({ id: "python", state: "working", detail: "a primeira vez baixa alguns GB; pode levar uns minutos" });
   log("Instalando Python 3.13 e bibliotecas (a primeira vez baixa alguns GB)…");
   const venv = runtime("analyzer", ".venv");
@@ -711,7 +721,7 @@ function stopwatch() {
 async function openDashboard() {
   const t = stopwatch();
   phase("Preparando os arquivos do app…");
-  syncRuntime();
+  await refreshRuntime();
   t.lap("copiar código");
   phase("Iniciando o banco de dados…");
   await heartbeat("o banco de dados subir", startDatabase((line) => applog.info(line)));
