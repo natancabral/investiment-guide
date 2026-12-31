@@ -8,6 +8,7 @@ const LOG_FILES = {
   app: { file: "app.log", label: "Abertura e app" },
   analyzer: { file: "analyzer.log", label: "Serviço (API e agendador)" },
   background: { file: "segundo-plano.log", label: "Segundo plano (IA, Deno)" },
+  postgres: { file: "postgres.log", label: "Banco de dados (Postgres)" },
   timing: { file: "abertura.log", label: "Tempo das aberturas" },
 };
 

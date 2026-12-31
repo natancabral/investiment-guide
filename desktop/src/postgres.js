@@ -27,10 +27,22 @@ function exec(cmd, args, { input, env, timeout = 120000, daemon = false } = {}) 
       stdio: daemon ? "ignore" : [input != null ? "pipe" : "ignore", "pipe", "pipe"],
     });
     let out = "";
+    let done = false;
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      // solta a saída: se o comando deixou um filho segurando os pipes (Windows), eles ficariam abertos para sempre
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve({ code, out: out.trim() });
+    };
     child.stdout?.on("data", (c) => { out += c; });
     child.stderr?.on("data", (c) => { out += c; });
-    child.on("error", reject);
-    child.on(daemon ? "exit" : "close", (code) => resolve({ code, out: out.trim() }));
+    child.on("error", (error) => { if (!done) { done = true; reject(error); } });
+    child.on("close", (code) => finish(code));
+    // termina quando o processo sai, não quando a saída fecha: vale também para comandos sem `daemon` que deixem um
+    // processo rodando. Os 300 ms dão tempo para o resto da saída chegar.
+    child.on("exit", (code) => setTimeout(() => finish(code), daemon ? 0 : 300));
     if (!child.stdin) return;
     // postgres --single lê o SQL e pode sair antes do fim da escrita (no Windows o erro vem como EOF, não EPIPE)
     child.stdin.on("error", (error) => {

@@ -53,3 +53,15 @@ test("comando que deixa um processo rodando (como pg_ctl start) termina sem espe
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("processo que sai deixando um filho com a saída aberta (pg_ctl start no Windows) não trava a espera", async () => {
+  // o filho herda stdout/stderr e segue vivo por 20 s, como o postgres.exe que o pg_ctl deixa rodando
+  const script = "const { spawn } = require('node:child_process');"
+    + "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit', detached: true }).unref();"
+    + "console.log('servidor iniciado'); process.exit(0);";
+  const started = Date.now();
+  const r = await exec(process.execPath, ["-e", script]);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /servidor iniciado/);
+  assert.ok(Date.now() - started < 5000, `levou ${Date.now() - started} ms`);
+});

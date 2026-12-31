@@ -41,6 +41,13 @@ const data = (...p) => path.join(app.getPath("userData"), ...p);
 const applog = createLog(() => data("logs"));
 let splashWin = null;
 let logsWin = null;
+/** Linha no log a cada 10 s enquanto a promessa não termina: mostra que a etapa segue esperando, e há quanto tempo. */
+function heartbeat(label, promise) {
+  const started = Date.now();
+  const timer = setInterval(() => applog.info(`ainda esperando: ${label} (${Math.round((Date.now() - started) / 1000)}s)`), 10000);
+  return promise.finally(() => clearInterval(timer));
+}
+
 /** Fase atual da abertura: vai para o app.log e para o texto da splash. */
 function phase(text) {
   applog.info(text);
@@ -150,8 +157,20 @@ function run(cmd, args, { input, onLine, timeout, env } = {}) {
     };
     child.stdout.on("data", (c) => feed(c, false));
     child.stderr.on("data", (c) => feed(c, true));
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error((err || out).trim().slice(-800) || `${cmd} saiu com código ${code}`))));
+    let done = false;
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (code === 0) resolve(out);
+      else reject(new Error((err || out).trim().slice(-800) || `${cmd} saiu com código ${code}`));
+    };
+    child.on("error", (error) => { if (!done) { done = true; reject(error); } });
+    child.on("close", finish);
+    // como em postgres.js: um programa que abre outro e sai (instalador do Ollama, pg_ctl) deixa os pipes com o
+    // filho no Windows, e o "close" não chega. Termina pela saída do processo.
+    child.on("exit", (code) => setTimeout(() => finish(code), 300));
     if (!child.stdin) return;
     child.stdin.on("error", (error) => {
       if (error.code !== "EPIPE" && error.code !== "ECONNRESET") reject(error);
@@ -294,10 +313,13 @@ let databaseUp = null;
 
 async function startDatabase(log = () => {}) {
   databaseUp ??= (async () => {
+    applog.info(`banco: conferindo a versão dos dados em ${data("pgdata")}`);
     await upgradeDatabase(log);
     const fresh = !postgres.initialised;
     if (fresh) log("Criando o banco de dados…");
+    applog.info("banco: conferindo se já está rodando (pg_ctl status)");
     if (!(await postgres.runningPort()) && (await portBusy(DB_PORT))) DB_PORT = await freePort();
+    applog.info(`banco: iniciando o Postgres na porta ${DB_PORT} (pg_ctl start; log em ${data("logs", "postgres.log")})`);
     DB_PORT = await postgres.start(DB_PORT);
     databaseStarted = true;
     // as migrações rodam no próprio analyzer, na primeira conexão com o banco
@@ -690,7 +712,7 @@ async function openDashboard() {
   syncRuntime();
   t.lap("copiar código");
   phase("Iniciando o banco de dados…");
-  await startDatabase((line) => applog.info(line));
+  await heartbeat("o banco de dados subir", startDatabase((line) => applog.info(line)));
   t.lap("banco");
   applog.info(`banco na porta ${DB_PORT}`);
   PREREQS.ollama.installed().then((ok) => ok && PREREQS.ollama.ready().then((up) => up || startPrereq("ollama"))).catch(() => {});
